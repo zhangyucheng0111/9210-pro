@@ -6,7 +6,7 @@ struct ProgramLibraryView:View {
     let resetWidths:()->Void
     @State private var search=""
     @State private var collapsed:Set<String>=[]
-    @State private var highlightedFolder:String?
+    @State private var sidebarSelection=ProgramLibraryTable.Selection()
     @State private var folderEdit:FolderEdit?
     @State private var moveRequest:Program?
     @State private var pendingDeletion:Deletion?
@@ -17,12 +17,20 @@ struct ProgramLibraryView:View {
         let id=UUID()
     }
     private enum Deletion {
-        case program(Program),folder(ProgramFolder)
+        case programs([Program]),folder(ProgramFolder)
         var title:String {
-            switch self { case .program(let program):return "删除「\(program.name)」？";case .folder(let folder):return "移除文件夹「\(folder.name)」？" }
+            switch self {
+            case .programs(let programs):
+                if programs.count==1,let program=programs.first { return "删除「\(program.name)」？" }
+                return "删除所选 \(programs.count) 个程序？"
+            case .folder(let folder):return "移除文件夹「\(folder.name)」？"
+            }
         }
         var message:String {
-            switch self { case .program:return "此程序及其步骤将被移除。";case .folder:return "里面的程序会移回根目录。" }
+            switch self {
+            case .programs(let programs):return programs.count==1 ? "此程序及其步骤将被移除。" : "这些程序及其步骤将被移除。"
+            case .folder:return "里面的程序会移回根目录。"
+            }
         }
         var action:String { if case .folder=self { return "移除文件夹" };return "删除程序" }
     }
@@ -66,7 +74,7 @@ struct ProgramLibraryView:View {
                 Image(systemName:"magnifyingglass").foregroundStyle(.secondary).accessibilityHidden(true)
                 TextField("查找程序",text:$search).textFieldStyle(.plain)
             }.font(StudioTypography.metadata).padding(7).background(Style.surface,in:RoundedRectangle(cornerRadius:6)).padding(.horizontal,12).padding(.bottom,8)
-            ProgramLibraryTable(model:model,rows:visible,searching:!query.isEmpty,selectedFolder:$highlightedFolder,toggleFolder:{ id in
+            ProgramLibraryTable(model:model,rows:visible,searching:!query.isEmpty,sidebarSelection:$sidebarSelection,toggleFolder:{ id in
                 if collapsed.contains(id) { collapsed.remove(id) } else { collapsed.insert(id) }
             },actions:rowActions,expandFolder:{ collapsed.remove($0) })
                 .overlay { if visible.isEmpty { Text(query.isEmpty ? "还没有程序" : "没有匹配的程序或文件夹").font(StudioTypography.caption).foregroundStyle(.secondary).allowsHitTesting(false) } }
@@ -79,20 +87,23 @@ struct ProgramLibraryView:View {
                 Button { model.showNewProgram=true } label:{ Label("新建程序…",systemImage:"plus") }
                 Spacer(minLength:8)
                 Menu {
-                    if let id=highlightedFolder,let folder=model.workspace.programFolders.first(where:{ $0.id==id }),
-                       visible.contains(where:{ $0.folderID==id }) {
+                    let selection=sidebarSelection
+                    let selected=selectedPrograms(selection)
+                    if let folder=selectedFolder(selection) {
                         Button("重命名文件夹…") { folderEdit=FolderEdit(folder:folder) }
                         Button("移除文件夹…",role:.destructive) { pendingDeletion = .folder(folder) }
                         Divider()
-                    } else if highlightedFolder==nil,let program=model.program {
-                        Button("复制程序") { model.duplicate() }
-                        Button("移动到文件夹…") { moveRequest=program }
-                        Button("删除程序…",role:.destructive) { pendingDeletion = .program(program) }
+                    } else if !selected.isEmpty {
+                        Button(copyTitle(selected.count)) { model.duplicatePrograms(Set(selected.map(\.id))) }
+                        if let program=selected.first,selected.count==1 {
+                            Button("移动到文件夹…") { moveRequest=program }
+                        }
+                        Button(deleteTitle(selected.count),role:.destructive) { pendingDeletion = .programs(selected) }
                         Divider()
                     }
-                    Button("导入工作区…") { model.importData() }.disabled(model.manualControlsLocked)
-                    Button("导出工作区…") { model.exportData() }
-                    Button("Split / Pool 示例…") { model.showTemplate=true }
+                    Button("导入程序…") { model.importPrograms() }
+                    Button(exportTitle(selection)) { export(selection) }
+                        .disabled(exportedProgramIDs(selection).isEmpty)
                     Divider()
                     Button("恢复默认栏宽",action:resetWidths)
                 } label:{ Image(systemName:"ellipsis.circle") }
@@ -101,8 +112,7 @@ struct ProgramLibraryView:View {
         }
         .disabled(model.programEditingLocked)
         .onChange(of:activeProgramFolder) { _, id in if let id=id { collapsed.remove(id) } }
-        .onChange(of:model.selection) { _,_ in highlightedFolder=nil }
-        .onChange(of:model.workspaceIdentity) { _,_ in collapsed=[];search="";highlightedFolder=nil;folderEdit=nil;moveRequest=nil;pendingDeletion=nil }
+        .onChange(of:model.workspaceIdentity) { _,_ in collapsed=[];search="";folderEdit=nil;moveRequest=nil;pendingDeletion=nil }
         .sheet(item:$folderEdit) { edit in
             FolderNameSheet(original:edit.folder?.name ?? "",title:edit.folder==nil ? "新建文件夹" : "重命名文件夹") { name in
                 if let folder=edit.folder { return model.renameProgramFolder(folder.id,to:name) }
@@ -125,27 +135,56 @@ struct ProgramLibraryView:View {
             Button("取消",role:.cancel) {}
             Button(request.action,role:.destructive) {
                 switch request {
-                case .program(let program): model.deleteProgram(program.id,archive:false)
+                case .programs(let programs): model.deletePrograms(Set(programs.map(\.id)),archive:false)
                 case .folder(let folder):
                     model.removeProgramFolder(folder.id);collapsed.remove(folder.id)
-                    if highlightedFolder==folder.id { highlightedFolder=nil }
                 }
             }
         } message:{ request in Text(request.message) }
     }
-    private func rowActions(_ row:ProgramLibraryTable.Row)->[ProgramLibraryTable.Action] {
-        switch row.kind {
-        case .emptyRoot:return []
-        case .folder:
-            guard let folder=model.workspace.programFolders.first(where:{ $0.id==row.id }) else { return [] }
-            return [.init(title:"重命名…",run:{ folderEdit=FolderEdit(folder:folder) }),
-                    .init(title:"移除文件夹…",run:{ pendingDeletion = .folder(folder) })]
-        case .program:
-            guard let program=model.workspace.programs.first(where:{ $0.id==row.id }) else { return [] }
-            return [.init(title:"移动到文件夹…",run:{ moveRequest=program }),
-                    .init(title:"新建文件夹并移入…",run:{ folderEdit=FolderEdit(movingProgram:program.id) }),
-                    .init(title:"删除程序…",run:{ pendingDeletion = .program(program) })]
+    private func selectedFolder(_ selection:ProgramLibraryTable.Selection)->ProgramFolder? {
+        model.workspace.programFolders.first { $0.id==selection.folderID }
+    }
+    private func selectedPrograms(_ selection:ProgramLibraryTable.Selection)->[Program] {
+        model.workspace.programs.filter { selection.programIDs.contains($0.id) }
+    }
+    private func exportedProgramIDs(_ selection:ProgramLibraryTable.Selection)->Set<String> {
+        if let folder=selectedFolder(selection) {
+            return Set(model.workspace.programs.filter { model.workspace.programFolderAssignments[$0.id]==folder.id }.map(\.id))
         }
+        return Set(selectedPrograms(selection).map(\.id))
+    }
+    private func exportTitle(_ selection:ProgramLibraryTable.Selection)->String {
+        let count=exportedProgramIDs(selection).count
+        if selectedFolder(selection) != nil { return "导出文件夹中的程序（\(count) 个）…" }
+        return count>1 ? "导出所选 \(count) 个程序…" : "导出所选程序…"
+    }
+    private func export(_ selection:ProgramLibraryTable.Selection) {
+        let programs=exportedProgramIDs(selection)
+        let name=selectedFolder(selection)?.name ?? (programs.count==1 ? selectedPrograms(selection).first?.name : nil)
+        model.exportPrograms(programs,name:name)
+    }
+    private func copyTitle(_ count:Int)->String { count==1 ? "复制程序" : "复制所选 \(count) 个程序" }
+    private func deleteTitle(_ count:Int)->String { count==1 ? "删除程序…" : "删除所选 \(count) 个程序…" }
+    private func rowActions(_ selection:ProgramLibraryTable.Selection)->[ProgramLibraryTable.Action] {
+        if let folder=selectedFolder(selection) {
+            var actions:[ProgramLibraryTable.Action]=[.init(title:"重命名…",run:{ folderEdit=FolderEdit(folder:folder) }),
+                    .init(title:"移除文件夹…",run:{ pendingDeletion = .folder(folder) })]
+            if !exportedProgramIDs(selection).isEmpty { actions.append(.init(title:exportTitle(selection),run:{ export(selection) })) }
+            return actions
+        }
+        let programs=selectedPrograms(selection)
+        guard let first=programs.first else { return [] }
+        var actions:[ProgramLibraryTable.Action]=[
+            .init(title:copyTitle(programs.count),run:{ model.duplicatePrograms(Set(programs.map(\.id))) }),
+            .init(title:exportTitle(selection),run:{ export(selection) })
+        ]
+        if programs.count==1 {
+            actions.append(.init(title:"移动到文件夹…",run:{ moveRequest=first }))
+            actions.append(.init(title:"新建文件夹并移入…",run:{ folderEdit=FolderEdit(movingProgram:first.id) }))
+        }
+        actions.append(.init(title:deleteTitle(programs.count),run:{ pendingDeletion = .programs(programs) }))
+        return actions
     }
 }
 

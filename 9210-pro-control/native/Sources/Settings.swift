@@ -46,7 +46,7 @@ extension Workspace {
     func deletedPlates(tableID:Int)->[JSONObject] {
         (tables["_macDeletedPlates"] as? [JSONObject] ?? []).filter { $0.integer("tableID")==tableID }
     }
-    private func nextTableID()->Int? {
+    func nextTableID()->Int? {
         let rows=(tables["WorkTable"] as? [JSONObject] ?? [])+deletedTables
         let oldPlateTables=(tables["_macDeletedPlates"] as? [JSONObject] ?? []).map { $0.integer("tableID") }
         let used=Set((rows.map { $0.integer("id") }+oldPlateTables).filter { $0>0 })

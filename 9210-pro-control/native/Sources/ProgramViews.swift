@@ -35,7 +35,7 @@ struct ProgramView:View {
                     }.controlSize(.small).disabled(model.programEditingLocked)
                 }.padding(.horizontal,16).padding(.top,14).padding(.bottom,12)
                 stepTable
-                HStack { Text("双击运行该步骤 · 拖动排序 · ⌘ 多选 · ⇧ 连选");Spacer();if model.chosenStepIDs.count>1 { Text("已选 \(model.chosenStepIDs.count) 步") } }.font(StudioTypography.caption).foregroundStyle(.secondary).padding(.horizontal,18).padding(.vertical,8)
+                HStack { Text("双击运行 · 拖动排序 · ⌘ 多选 · ⇧ 连选 · ⌘C／⌘V");Spacer();if model.chosenStepIDs.count>1 { Text("已选 \(model.chosenStepIDs.count) 步") } }.font(StudioTypography.caption).foregroundStyle(.secondary).padding(.horizontal,18).padding(.vertical,8)
                 if let problem=model.compileError { Text(problem).font(StudioTypography.caption).foregroundStyle(.red).frame(maxWidth:.infinity,alignment:.leading).padding(.horizontal,18).padding(.bottom,10) }
                 Divider()
                 runControls.padding(14)

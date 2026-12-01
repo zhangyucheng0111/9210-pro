@@ -14,12 +14,16 @@ struct ProgramLibraryTable:NSViewRepresentable {
         let title:String
         let run:()->Void
     }
+    struct Selection:Equatable {
+        var programIDs:Set<String>=[]
+        var folderID:String?
+    }
     let model:AppModel
     let rows:[Row]
     let searching:Bool
-    @Binding var selectedFolder:String?
+    @Binding var sidebarSelection:Selection
     let toggleFolder:(String)->Void
-    let actions:(Row)->[Action]
+    let actions:(Selection)->[Action]
     let expandFolder:(String)->Void
 
     func makeCoordinator()->Coordinator { Coordinator(self) }
@@ -37,7 +41,10 @@ struct ProgramLibraryTable:NSViewRepresentable {
         column.minWidth=48;column.resizingMask=[.autoresizingMask];table.addTableColumn(column)
         let coordinator=context.coordinator
         table.delegate=coordinator;table.dataSource=coordinator
-        table.rowMenu={ [weak coordinator] in coordinator?.menu(at:$0) }
+        table.rowMenu={ [weak coordinator,weak table] index in
+            guard let table=table else { return nil }
+            return coordinator?.menu(at:index,in:table)
+        }
         table.canSelect={ [weak coordinator] in coordinator?.canSelect ?? false }
         table.beginDrag={ [weak coordinator,weak table] index,indexes in
             guard let coordinator=coordinator,let table=table else { return nil }
@@ -63,7 +70,6 @@ struct ProgramLibraryTable:NSViewRepresentable {
         private var rows:[Row]=[]
         private var rowsRevision=0
         private var leadID:String?
-        private var folderID:String?
         private var identity:UUID?
         private var syncing=false
         var canSelect:Bool { !owner.model.programEditingLocked }
@@ -73,17 +79,27 @@ struct ProgramLibraryTable:NSViewRepresentable {
             self.owner=owner
             let active=owner.model.selection,workspace=owner.model.workspaceIdentity
             let activeChanged=leadID != active || identity != workspace
-            let folder=activeChanged ? nil : owner.selectedFolder
-            guard rows != owner.rows || activeChanged || folderID != folder else { return }
-            var programs=activeChanged ? Set<String>() : Set(table.selectedRowIndexes.compactMap { rows.indices.contains($0) ? rows[$0].programID : nil })
-            if let active=active { programs.insert(active) }
+            guard rows != owner.rows || activeChanged else { return }
+            let selection=activeChanged ? Selection(programIDs:active.map { [$0] } ?? []) : selection(for:table.selectedRowIndexes)
             syncing=true;defer { syncing=false }
-            identity=workspace;leadID=active;folderID=folder
+            identity=workspace;leadID=active
             if rows != owner.rows { rows=owner.rows;rowsRevision+=1;table.reloadData() }
             let indexes:IndexSet
-            if let folder=folder { indexes=IndexSet(rows.indices.filter { rows[$0].folderID==folder }) }
-            else { indexes=IndexSet(rows.indices.filter { rows[$0].programID.map(programs.contains) ?? false }) }
+            if let folder=selection.folderID { indexes=IndexSet(rows.indices.filter { rows[$0].folderID==folder }) }
+            else { indexes=IndexSet(rows.indices.filter { rows[$0].programID.map(selection.programIDs.contains) ?? false }) }
             if table.selectedRowIndexes != indexes { table.selectRowIndexes(indexes,byExtendingSelection:false) }
+            // SwiftUI owns the menu. Publish native selection after its update pass.
+            DispatchQueue.main.async { [weak self,weak table] in
+                guard let self=self,let table=table else { return }
+                self.publishSelection(self.selection(for:table.selectedRowIndexes))
+            }
+        }
+        private func selection(for indices:IndexSet)->Selection {
+            let selected=indices.compactMap { rows.indices.contains($0) ? rows[$0] : nil }
+            return Selection(programIDs:Set(selected.compactMap(\.programID)),folderID:selected.first?.folderID)
+        }
+        private func publishSelection(_ selection:Selection) {
+            if owner.sidebarSelection != selection { owner.sidebarSelection=selection }
         }
         func numberOfRows(in tableView:NSTableView)->Int { rows.count }
         func tableView(_ tableView:NSTableView,viewFor column:NSTableColumn?,row:Int)->NSView? {
@@ -110,11 +126,10 @@ struct ProgramLibraryTable:NSViewRepresentable {
         func tableViewSelectionDidChange(_ notification:Notification) {
             guard !syncing,canSelect,let table=notification.object as? NSTableView else { return }
             let indices=table.selectedRowIndexes
-            let nextFolder=indices.count==1 ? indices.first.flatMap { rows.indices.contains($0) ? rows[$0].folderID : nil } : nil
-            folderID=nextFolder
-            if owner.selectedFolder != nextFolder { owner.selectedFolder=nextFolder }
+            let selection=selection(for:indices)
+            publishSelection(selection)
             // A folder in the sidebar does not replace the program open in the editor.
-            guard nextFolder==nil,!indices.isEmpty else { return }
+            guard !selection.programIDs.isEmpty else { return }
             let clicked=table.clickedRow
             let index=indices.contains(clicked) ? clicked : table.selectedRow
             // If a modifier deselected a different program, keep the editor on its current program.
@@ -123,10 +138,13 @@ struct ProgramLibraryTable:NSViewRepresentable {
             guard rows.indices.contains(index),let id=rows[index].programID,id != leadID else { return }
             leadID=id;owner.model.select(id)
         }
-        func menu(at index:Int)->NSMenu? {
-            guard !owner.model.programEditingLocked,rows.indices.contains(index) else { return nil }
+        func menu(at index:Int,in table:NSTableView)->NSMenu? {
+            guard canSelect,rows.indices.contains(index),rows[index].kind != .emptyRoot else { return nil }
+            if !table.selectedRowIndexes.contains(index) {
+                table.selectRowIndexes(IndexSet(integer:index),byExtendingSelection:false)
+            }
             let menu=NSMenu()
-            for action in owner.actions(rows[index]) {
+            for action in owner.actions(selection(for:table.selectedRowIndexes)) {
                 let item=NSMenuItem(title:action.title,action:#selector(runMenuAction(_:)),keyEquivalent:"")
                 item.target=self;item.representedObject=action.run;menu.addItem(item)
             }

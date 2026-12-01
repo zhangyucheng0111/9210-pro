@@ -186,11 +186,13 @@ extension Workspace {
 
 extension Program {
     @discardableResult mutating func copySteps(ids:Set<String>,copies:Int,afterIndex:Int) throws -> [String] {
-        let originals=steps.filter { ids.contains($0.id) }
-        guard !originals.isEmpty,(1...100).contains(copies),(0...steps.count).contains(afterIndex) else { throw ControlError.invalid("请选择步骤，副本组数为 1–100") }
+        try insertCopiedSteps(steps.filter { ids.contains($0.id) },copies:copies,at:afterIndex)
+    }
+    mutating func insertCopiedSteps(_ originals:[Step],copies:Int,at index:Int) throws -> [String] {
+        guard !originals.isEmpty,(1...100).contains(copies),(0...steps.count).contains(index) else { throw ControlError.invalid("请选择步骤，副本组数为 1–100") }
         guard steps.count<=10000,originals.count<=(10000-steps.count)/copies else { throw ControlError.invalid("复制后步骤节点不能超过 10,000 个") }
         let added=(0..<copies).flatMap { _ in originals.map { $0.copied() } }
-        steps.insert(contentsOf:added,at:afterIndex);orderConfirmed=false;return added.map(\.id)
+        steps.insert(contentsOf:added,at:index);orderConfirmed=false;return added.map(\.id)
     }
     mutating func moveSteps(ids:Set<String>,delta:Int) {
         if delta == -1 {

@@ -27,6 +27,11 @@ struct StepTableView:NSViewRepresentable {
         }
         table.delegate=context.coordinator;table.dataSource=context.coordinator
         table.canReorder={ [weak coordinator=context.coordinator] in coordinator?.model.programEditingLocked == false }
+        table.copySteps={ [weak coordinator=context.coordinator] in coordinator?.copySteps() }
+        table.pasteSteps={ [weak coordinator=context.coordinator,weak table] in
+            guard let table=table else { return }
+            coordinator?.pasteSteps(in:table)
+        }
         table.doubleClickRow={ [weak coordinator=context.coordinator] row in coordinator?.runStep(at:row) }
         table.beginReorder={ [weak coordinator=context.coordinator,weak table] indexes in
             guard let coordinator=coordinator,let table=table else { return nil }
@@ -43,7 +48,10 @@ struct StepTableView:NSViewRepresentable {
         context.coordinator.refresh(table,model:model)
     }
     static func dismantleNSView(_ scroll:NSScrollView,coordinator:Coordinator) {
-        if let table=scroll.documentView as? StepDragTableView { table.delegate=nil;table.dataSource=nil;table.canReorder=nil;table.beginReorder=nil;table.doubleClickRow=nil }
+        if let table=scroll.documentView as? StepDragTableView {
+            table.delegate=nil;table.dataSource=nil;table.canReorder=nil;table.beginReorder=nil
+            table.doubleClickRow=nil;table.copySteps=nil;table.pasteSteps=nil
+        }
     }
     @MainActor final class Coordinator:NSObject,NSTableViewDelegate,NSTableViewDataSource {
         private struct Row:Equatable {
@@ -120,6 +128,34 @@ struct StepTableView:NSViewRepresentable {
                   program.id==programID,program.steps.contains(where:{ $0.id==rows[row].id }) else { return }
             model.runStep(rows[row].id)
         }
+        func copySteps() {
+            guard !model.programEditingLocked,let program=model.program,program.id==programID else { return }
+            let selected=model.chosenStepIDs
+            let originals=program.steps.filter { selected.contains($0.id) }
+            guard !originals.isEmpty else { return }
+            do {
+                let data=try jsonData(originals.map(\.saved))
+                let clipboard=NSPasteboard.general
+                clipboard.clearContents()
+                if clipboard.setData(data,forType:StepDragTableView.clipboardType) {
+                    model.notice="已复制 \(originals.count) 步"
+                }
+            } catch { model.error="复制步骤失败：\(error.localizedDescription)" }
+        }
+        func pasteSteps(in table:NSTableView) {
+            guard !model.programEditingLocked,model.program?.id==programID,
+                  let data=NSPasteboard.general.data(forType:StepDragTableView.clipboardType) else { return }
+            do {
+                guard let entries=try jsonObject(data) as? [JSONObject],!entries.isEmpty,entries.count<=10000,
+                      entries.allSatisfy({ $0["raw"] is JSONObject }) else {
+                    throw ControlError.invalid("剪贴板里的步骤格式有误")
+                }
+                let originals=entries.map { Step(id:$0.text("id"),raw:$0.object("raw"),sourceIndex:$0.integer("sourceIndex",-1)) }
+                model.pasteSteps(originals)
+                refresh(table,model:model)
+                if let first=table.selectedRowIndexes.first { table.scrollRowToVisible(first) }
+            } catch { model.error="粘贴步骤失败：\(error.localizedDescription)" }
+        }
         func reorderCommit(for indexes:IndexSet,table:NSTableView)->((Int)->Void)? {
             guard !model.programEditingLocked,let program=model.program,program.id==programID else { return nil }
             let orderedIDs=program.steps.map(\.id)
@@ -137,10 +173,25 @@ struct StepTableView:NSViewRepresentable {
 
 /// Local tracking keeps reordering inside this table instead of exporting a system drag session.
 @MainActor private final class StepDragTableView:NSTableView {
+    static let clipboardType=NSPasteboard.PasteboardType("local.lab.pipetter9210.program-steps")
     var canReorder:(()->Bool)?
     var beginReorder:((IndexSet)->((Int)->Void)?)?
     var doubleClickRow:((Int)->Void)?
+    var copySteps:(()->Void)?
+    var pasteSteps:(()->Void)?
     private var insertionBoundary:Int?
+
+    // The Edit menu resolves these selectors through the native responder chain.
+    // Text fields keep the standard text actions when they have focus.
+    @objc func copy(_ sender:Any?) { copySteps?() }
+    @objc func paste(_ sender:Any?) { pasteSteps?() }
+    override func validateUserInterfaceItem(_ item:NSValidatedUserInterfaceItem)->Bool {
+        switch item.action {
+        case #selector(copy(_:)):return canReorder?()==true && !selectedRowIndexes.isEmpty
+        case #selector(paste(_:)):return canReorder?()==true && NSPasteboard.general.availableType(from:[Self.clipboardType]) != nil
+        default:return super.validateUserInterfaceItem(item)
+        }
+    }
     private func insertionY(_ boundary:Int)->CGFloat {
         boundary<numberOfRows ? rect(ofRow:boundary).minY : rect(ofRow:numberOfRows-1).maxY
     }

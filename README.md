@@ -4,7 +4,9 @@
 
 双击 **[Start_Mac.command](Start_Mac.command)**，或打开 **[9210 Pro Control.app](Mac/9210%20Pro%20Control.app)**。默认进入模拟模式；模拟运行生成指令和记录，供检查步骤、参数与顺序。实机动作需要切换到设备模式并连接工作站。
 
-当前主应用为 **v1.0.0，构建37**。单击文件夹标题可选中，点击左侧箭头或双击标题可展开与折叠。详见 [1.0 发布说明](mac-review-20261115/UPDATE_1.0.0.md)。
+当前主应用为 **v1.0.1，构建 38**。程序侧栏左下角 `…` 可导入和导出程序 JSON，支持单个程序、多选和整个文件夹。右键可复制、删除和导出所选程序。步骤表支持用 ⌘C／⌘V 复制粘贴所选步骤，按 ⌘Z 撤销整批粘贴。[v1.0.1 发布说明](https://github.com/zhangyucheng0111/9210-pro/releases/tag/v1.0.1)
+
+v1.0.0 支持单击文件夹标题选中，点击左侧箭头或双击标题展开与折叠。[v1.0.0 发布说明](mac-review-20261115/UPDATE_1.0.0.md)
 
 v0.9.9：拖动文件夹标题可调整一级文件夹的顺序，内部程序随文件夹移动。程序名称略放大，文件夹内程序只增加少量缩进，右侧量程保持对齐。
 
@@ -24,7 +26,7 @@ v0.8.6 已将确认的浅色原生设计正式采用到主应用，旧版及预�
 
 v0.8.5 的零体积与混匀后置空气字段修复继续保留；20／1000µL量程的模拟指令量值检查见 [历史量值验证](mac-review-20261115/UPDATE_0.8.5.md)。模拟核对软件路径与指令换算，实际液量精度仍需实机测量。
 
-最新分发包为v1.0.0／构建37，已分别生成 [M芯片版](Mac/releases/9210-Pro-Control-1.0.0-Mac-AppleSilicon.zip) 和 [Intel版](Mac/releases/9210-Pro-Control-1.0.0-Mac-Intel.zip)，最低macOS14。包内含独立应用及安装迁移说明，不需要Python、ADB或项目目录。两个包的解压签名、架构、系统依赖、资源及SHA-256校验通过；Intel及macOS14／15尚未实机验证。应用使用本地签名，尚未Developer ID签名和Apple公证。当前自定义程序与参数可另行导出工作区JSON迁移。安装、重新打包及Windows适配分析见 [分发说明](mac-review-20261115/DISTRIBUTION_0.9.2.md)。旧v0.8.2通用ZIP作为历史包保留。
+分发包最低支持 macOS 14，按芯片下载对应的 ZIP。包内含独立应用和迁移说明。安装包未经过 Apple 公证，Intel 和 macOS 14／15 尚未进行界面实测。自定义程序和本机参数可通过工作区 JSON 迁移。[Apple 芯片版](https://github.com/zhangyucheng0111/9210-pro/releases/download/v1.0.1/9210-Pro-Control-1.0.1-Mac-AppleSilicon.zip) · [Intel 版](https://github.com/zhangyucheng0111/9210-pro/releases/download/v1.0.1/9210-Pro-Control-1.0.1-Mac-Intel.zip) · [SHA-256 校验文件](https://github.com/zhangyucheng0111/9210-pro/releases/tag/v1.0.1)
 
 v0.6.1已通过arm64构建、签名及[独立界面验收](9210-pro-control/native/Tests/ui-verification-0.6.1.json)。当时核查界面功能、参数计算、最终发送字节与执行回执的对应关系：核心7,838项、速度2,858项、指令240项及模型126项通过；原169个动作全部可编译，121条历史指令精确匹配保留。详见 [v0.6.1更新说明](mac-review-20261115/UPDATE_0.6.1.md)。
 

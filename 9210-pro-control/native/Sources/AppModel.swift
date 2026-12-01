@@ -336,6 +336,16 @@ struct ConsoleEntry: Identifiable {
         do { let ids=try p.copySteps(ids:chosenStepIDs,copies:copies,afterIndex:afterIndex);mutate { $0=p };selectSteps(Set(ids));notice="已复制 \(ids.count) 步";return true }
         catch { self.error=error.localizedDescription;return false }
     }
+    func pasteSteps(_ originals:[Step]) {
+        guard !programEditingLocked,var program=program,!originals.isEmpty else { return }
+        let selected=chosenStepIDs
+        let insertion=program.steps.lastIndex { selected.contains($0.id) }.map { $0+1 } ?? program.steps.count
+        do {
+            let ids=try program.insertCopiedSteps(originals,copies:1,at:insertion)
+            mutate { $0=program }
+            selectSteps(Set(ids));notice="已粘贴 \(ids.count) 步"
+        } catch { self.error=error.localizedDescription }
+    }
     @discardableResult func changeSelectedPositions(row:Int,column:Int,relative:Bool)->Bool {
         guard !programEditingLocked,var p=program,!chosenStepIDs.isEmpty else { return false }
         do { try p.changePositions(ids:chosenStepIDs,workspace:workspace,row:row,column:column,relative:relative);mutate { $0=p };notice="已更新所选步骤孔位";return true }
@@ -367,14 +377,20 @@ struct ConsoleEntry: Identifiable {
         guard !programEditingLocked,workspace.arrangePrograms(ids,at:destination) else { return false }
         scheduleSave();return true
     }
-    func deleteProgram(_ requestedID:String?=nil,archive:Bool=true) {
-        guard !programEditingLocked,let id=requestedID ?? selection,let index=workspace.programs.firstIndex(where:{ $0.id==id }),let removed=workspace.removeProgram(id,archive:archive) else { return }
-        if selection==id {
+    func deletePrograms(_ ids:Set<String>,archive:Bool=true) {
+        guard !programEditingLocked,!ids.isEmpty else { return }
+        let programs=workspace.programs
+        let removed=programs.filter { ids.contains($0.id) }
+        guard let first=removed.first else { return }
+        let selectionIndex=programs.firstIndex { $0.id==selection }
+        for program in removed { _=workspace.removeProgram(program.id,archive:archive) }
+        if let index=selectionIndex,ids.contains(programs[index].id) {
             undoHistory=[];redoHistory=[]
-            if !workspace.programs.isEmpty { select(workspace.programs[min(index,workspace.programs.count-1)].id) }
+            let nextIndex=programs[..<index].filter { !ids.contains($0.id) }.count
+            if !workspace.programs.isEmpty { select(workspace.programs[min(nextIndex,workspace.programs.count-1)].id) }
             else { selection=nil;selectStep(nil);invalidateCompilation() }
         }
-        notice="已删除「\(removed.name)」";scheduleSave()
+        notice=removed.count==1 ? "已删除「\(first.name)」" : "已删除 \(removed.count) 个程序";scheduleSave()
     }
     func restoreProgram(_ id:String) {
         guard !programEditingLocked,let restored=workspace.restoreProgram(id) else { return };select(restored);notice="程序已恢复";scheduleSave()
@@ -415,12 +431,18 @@ struct ConsoleEntry: Identifiable {
         catch { self.error=error.localizedDescription;return }
         workspace.programs.append(p);workspace.moveProgram(p.id,toFolder:folderID);select(p.id);save();showNewProgram=false
     }
-    func duplicate() {
-        guard !programEditingLocked,var p=program else { return }
-        let folder=workspace.programFolderAssignments[p.id]
-        p.id=UUID().uuidString;p.name += " · 副本";p.origin="Mac 副本";p.orderConfirmed=false
-        p.steps=p.steps.map { Step(id:UUID().uuidString,raw:$0.raw,sourceIndex:$0.sourceIndex) }
-        workspace.programs.append(p);workspace.moveProgram(p.id,toFolder:folder);select(p.id);save()
+    func duplicatePrograms(_ ids:Set<String>) {
+        guard !programEditingLocked else { return }
+        let originals=workspace.programs.filter { ids.contains($0.id) }
+        var lastID:String?
+        for var program in originals {
+            let folder=workspace.programFolderAssignments[program.id]
+            program.id=UUID().uuidString;program.name += " · 副本";program.origin="Mac 副本";program.orderConfirmed=false
+            program.steps=program.steps.map { $0.copied() }
+            workspace.programs.append(program);workspace.moveProgram(program.id,toFolder:folder)
+            lastID=program.id
+        }
+        if let lastID=lastID { select(lastID);save() }
     }
     func createTemplate(kind: String,columns: Int,volume: Double) {
         guard !programEditingLocked else { return }
@@ -483,6 +505,41 @@ struct ConsoleEntry: Identifiable {
         guard panel.runModal() == .OK,let url=panel.url else { return }
         do { try jsonData(workspace.saved).write(to:url,options:.atomic);notice="工作区已导出" }
         catch { self.error=error.localizedDescription }
+    }
+    func exportPrograms(_ ids:Set<String>,name:String?) {
+        guard !programEditingLocked,!ids.isEmpty else { return }
+        do {
+            let data=try workspace.exportPrograms(ids)
+            let panel=NSSavePanel()
+            panel.title="导出程序";panel.allowedContentTypes=[.json]
+            let fileName=(name ?? "9210-程序").replacingOccurrences(of:"/",with:"-")
+            panel.nameFieldStringValue=fileName+".json"
+            guard panel.runModal() == .OK,let url=panel.url else { return }
+            try data.write(to:url,options:.atomic)
+            notice="已导出 \(ids.count) 个程序"
+        } catch { self.error="导出程序失败：\(error.localizedDescription)" }
+    }
+    func importPrograms() {
+        guard !programEditingLocked else { return }
+        let panel=NSOpenPanel()
+        panel.title="导入程序";panel.allowedContentTypes=[.json]
+        panel.canChooseDirectories=false;panel.allowsMultipleSelection=false
+        panel.message="选择程序导出的 JSON 文件。导入的程序会添加到当前列表。"
+        guard panel.runModal() == .OK,let url=panel.url,!programEditingLocked else { return }
+        do {
+            let imported=try workspace.importPrograms(Data(contentsOf:url))
+            if let first=imported.ids.first { select(first) }
+            notice="已导入 \(imported.ids.count) 个程序"
+            if !imported.addedTableNames.isEmpty {
+                notice+=" · 已添加板位组合"
+                let alert=NSAlert()
+                alert.alertStyle = .informational
+                alert.messageText="已导入程序和板位组合"
+                alert.informativeText="新增板位组合：\(imported.addedTableNames.joined(separator:"、"))。实机运行前请在「位置／底板」核对台面坐标。"
+                alert.addButton(withTitle:"知道了")
+                alert.runModal()
+            }
+        } catch { self.error="导入程序失败：\(error.localizedDescription)" }
     }
     private func persistRun() async throws {
         guard let run=run,let file=runFile else { return }
