@@ -26,7 +26,13 @@ enum StepSupplement {
                 let label=[1:"悬停",2:"前吸",3:"后吸",4:"吹样",5:"完成后抬升",6:"靠左壁",7:"靠右壁",8:"贴左壁",9:"贴右壁"][id]!
                 if id>=5 { parts.append(label);continue }
                 guard let amount=number(assist["mDose"] ?? "0"),amount>=0 else { parts.append(label+"待完善");continue }
-                if amount>0 { parts.append("\(label) \(format(amount)) \(id==1 ? "秒" : "µL")") }
+                if amount>0 {
+                    parts.append("\(label) \(format(amount)) \(id==1 ? "秒" : "µL")")
+                    if id==4 {
+                        if let lift=number(assist["pre_blow_lift_mm"]),lift>0 { parts.append("吹前上抬 \(format(lift)) mm") }
+                        if let wait=number(assist["pre_blow_wait_s"]),wait>0 { parts.append("吹前等待 \(format(wait)) 秒") }
+                    }
+                }
             }
         }
         if event==4 {

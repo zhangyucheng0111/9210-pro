@@ -166,6 +166,12 @@ struct StepFields: View {
                     Button { removeAuxiliary(index) } label:{ Image(systemName:"minus.circle").frame(width:24,height:24) }
                         .buttonStyle(.borderless).help("移除"+auxiliaryName(a)).accessibilityLabel("移除"+auxiliaryName(a))
                 }.font(StudioTypography.body).foregroundStyle(.primary).studioParameterRow()
+                if a.integer("id")==4 {
+                    blowoutTimingField("吹样前上抬",index:index,key:DeferredBlowout.liftKey,unit:"mm")
+                    blowoutTimingField("吹样前等待",index:index,key:DeferredBlowout.waitKey,unit:"秒",maximum:DeferredBlowout.maximumWait)
+                    Text("排液或混匀后上抬，到位后开始计时，等完再吹样。两项可独立设为 0。")
+                        .font(StudioTypography.caption).foregroundStyle(.secondary)
+                }
             }
             if raw.array("auxiliary_functions").filter({ (6...9).contains($0.integer("id")) }).count>1 {
                 Text("靠壁／贴壁只能保留一种，请移除冲突项或重新选择。")
@@ -184,16 +190,26 @@ struct StepFields: View {
         return supported.filter { !existing.contains($0) }
     }
     private func auxiliaryParameterRule(_ id:Int)->NumericRule { .decimal(min:0,max:id==1 ? 65.535 : nil) }
-    private func auxiliaryDoseBinding(_ index:Int)->Binding<String> {
+    private func auxiliaryDoseBinding(_ index:Int,key:String="mDose")->Binding<String> {
         Binding(get:{
             let rows=raw.array("auxiliary_functions")
-            return rows.indices.contains(index) ? rows[index].text("mDose","0") : ""
+            return rows.indices.contains(index) ? rows[index].text(key,"0") : ""
         },set:{ value in
             var rows=raw.array("auxiliary_functions")
             guard rows.indices.contains(index) else { return }
-            rows[index]["mDose"]=value
+            rows[index][key]=value
             raw["auxiliary_functions"]=rows
         })
+    }
+    private func blowoutTimingField(_ title:String,index:Int,key:String,unit:String,maximum:Double?=nil)->some View {
+        HStack(spacing:8) {
+            Text(title)
+            Spacer(minLength:8)
+            ValidatedNumericField("0",text:auxiliaryDoseBinding(index,key:key),rule:.decimal(min:0,max:maximum,allowEmpty:true))
+                .multilineTextAlignment(.trailing).monospacedDigit().frame(width:96)
+                .accessibilityLabel(title)
+            Text(unit).foregroundStyle(.secondary).frame(width:26,alignment:.leading)
+        }.studioParameterRow()
     }
     private func addAuxiliary(_ id:Int) {
         guard availableAuxiliaryIDs.contains(id) else { return }

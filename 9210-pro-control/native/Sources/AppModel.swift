@@ -582,7 +582,19 @@ struct ConsoleEntry: Identifiable {
                         var responses=self.run?["responses"] as? [JSONObject] ?? []
                         responses.append(["index":i,"segmentedActionID":record.text("id"),"state":record.text("state")]);self.run?["responses"]=responses
                     } else if let bytes=c.bytes {
-                        if live {
+                        if let blowout=c.deferredBlowout {
+                            var response:JSONObject
+                            do {
+                                response=try await self.runDeferredBlowout(blowout,primary:bytes,timeout:c.timeoutSeconds,live:live)
+                            } catch {
+                                if live { await self.liquidActionInterrupted(error) }
+                                throw error
+                            }
+                            response["index"]=i
+                            var responses=self.run?["responses"] as? [JSONObject] ?? []
+                            responses.append(response);self.run?["responses"]=responses
+                            self.phase=self.paused ? "暂停后续步骤" : live ? "运行中" : "模拟运行"
+                        } else if live {
                             let reply=try await self.bluetooth.request(bytes,timeoutSeconds:c.timeoutSeconds)
                             var responses=self.run?["responses"] as? [JSONObject] ?? [];responses.append(["index":i,"hex":reply.data.hex,"at":ISO8601DateFormatter().string(from:Date())]);self.run?["responses"]=responses
                         } else {
@@ -629,6 +641,43 @@ struct ConsoleEntry: Identifiable {
             writer.write(record,to:file) { error in if let error=error { c.resume(throwing:error) } else { c.resume() } }
         }
     }
+    private func runDeferredBlowout(_ plan:DeferredBlowout,primary:Data,timeout:Double,live:Bool) async throws -> JSONObject {
+        let positions:(() async throws -> [Int32])? = live ? { try await self.readPositions() } : nil
+        let showStage:(String)->Void = { stage in
+            if self.isRunning { self.phase=stage }
+            else { self.manualStatus=stage }
+            self.log("吹样流程",stage)
+        }
+        let result=try await plan.execute(primary:primary,timeout:timeout,readPositions:positions,send:{ stage,bytes,limit in
+            showStage(stage)
+            var response:JSONObject=["stage":stage,"txHex":bytes.hex,"at":ISO8601DateFormatter().string(from:Date())]
+            if live {
+                let reply=try await self.bluetooth.request(bytes,timeoutSeconds:limit)
+                response["hex"]=reply.data.hex
+            } else {
+                self.log("模拟 TX",bytes.hex)
+                try await Task.sleep(nanoseconds:150_000_000)
+            }
+            return response
+        },wait:{ milliseconds in
+            showStage("吹样前等待 \(formatNumber(Double(milliseconds)/1000)) 秒")
+            try await Task.sleep(nanoseconds:UInt64(live ? milliseconds : min(milliseconds,1000))*1_000_000)
+        })
+        if !live {
+            simulatedPositions[0]=Int32(plan.holdXYZ[0])
+            simulatedPositions[1]=Int32(plan.holdXYZ[1])
+            simulatedPositions[2]=Int32(plan.finalZ)
+        }
+        return result
+    }
+    private func liquidActionInterrupted(_ error:Error) async {
+        manualFault="液体动作中断，设备状态未同步，请复位";bluetooth.uncertain=true
+        if !(error is CancellationError),bluetooth.ready,!isStopping {
+            if case ControlError.stopped=error {} else {
+                isStopping=true;try? await bluetooth.stop();isStopping=false;bluetooth.uncertain=true
+            }
+        }
+    }
     func executeManualLiquid(_ event:Int) {
         guard !manualControlsLocked else { return }
         let live=mode=="hardware",settings=manualControls
@@ -659,7 +708,13 @@ struct ConsoleEntry: Identifiable {
                 try Task.checkCancellation()
                 log(live ? "手动操作" : "模拟手动",summary)
                 manualStatus=summary+(live ? " · 等待完成" : " · 模拟中")
-                if live {
+                if let blowout=command.deferredBlowout {
+                    sent=live
+                    let response=try await runDeferredBlowout(blowout,primary:bytes,timeout:command.timeoutSeconds,live:live)
+                    record["response"]=response
+                    record["positions"]=live ? response["positions"] : simulatedPositions.map(Int.init)
+                    if !live { record["simulatedXYZUpdated"]=true;record["liquidDeliverySimulated"]=false }
+                } else if live {
                     sent=true
                     let reply=try await bluetooth.request(bytes,timeoutSeconds:command.timeoutSeconds)
                     record["response"]=["hex":reply.data.hex,"at":ISO8601DateFormatter().string(from:Date())]
@@ -686,12 +741,7 @@ struct ConsoleEntry: Identifiable {
                 try Task.checkCancellation()
                 record["state"]="complete";manualStatus=summary+(live ? " · 已完成" : " · 模拟完成");notice=manualStatus
             } catch {
-                if live,sent {
-                    manualFault="手动液体动作中断，设备状态未同步，请复位";bluetooth.uncertain=true
-                    if !(error is CancellationError),bluetooth.ready,!isStopping {
-                        if case ControlError.stopped=error {} else { isStopping=true;try? await bluetooth.stop();isStopping=false;bluetooth.uncertain=true }
-                    }
-                }
+                if live,sent { await liquidActionInterrupted(error) }
                 let stopped=error is CancellationError || { if case ControlError.stopped=error { return true };return false }()
                 record["state"]=live && sent ? "uncertain" : stopped ? "stopped" : "failed"
                 record["error"]=error.localizedDescription;manualStatus=summary+(stopped ? " · 已停止" : " · 未完成")

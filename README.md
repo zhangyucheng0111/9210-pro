@@ -4,7 +4,9 @@
 
 双击 **[Start_Mac.command](Start_Mac.command)**，或打开 **[9210 Pro Control.app](Mac/9210%20Pro%20Control.app)**。默认进入模拟模式；模拟运行生成指令和记录，供检查步骤、参数与顺序。实机动作需要切换到设备模式并连接工作站。
 
-当前主应用为 **v1.0.1，构建 38**。程序侧栏左下角 `…` 可导入和导出程序 JSON，支持单个程序、多选和整个文件夹。右键可复制、删除和导出所选程序。步骤表支持用 ⌘C／⌘V 复制粘贴所选步骤，按 ⌘Z 撤销整批粘贴。[v1.0.1 发布说明](https://github.com/zhangyucheng0111/9210-pro/releases/tag/v1.0.1)
+当前主应用为 **v1.0.2，构建 39**。程序和手动操作的排液、混匀步骤可在「辅助功能 → 吹样」下独立设置吹样前上抬距离和等待时间。排液或混匀完成后按需上抬，到位后计时，再吹样。上抬使用通用 Z 轴速度，两个字段均为 0 时沿用原动作顺序。[v1.0.2 发布说明](https://github.com/zhangyucheng0111/9210-pro/releases/tag/v1.0.2)
+
+v1.0.1 在程序侧栏左下角 `…` 加入程序 JSON 导入和导出，支持单个程序、多选和整个文件夹。右键可复制、删除和导出所选程序。步骤表支持用 ⌘C／⌘V 复制粘贴所选步骤，按 ⌘Z 撤销整批粘贴。[v1.0.1 发布说明](https://github.com/zhangyucheng0111/9210-pro/releases/tag/v1.0.1)
 
 v1.0.0 支持单击文件夹标题选中，点击左侧箭头或双击标题展开与折叠。[v1.0.0 发布说明](mac-review-20261115/UPDATE_1.0.0.md)
 
@@ -26,7 +28,7 @@ v0.8.6 已将确认的浅色原生设计正式采用到主应用，旧版及预�
 
 v0.8.5 的零体积与混匀后置空气字段修复继续保留；20／1000µL量程的模拟指令量值检查见 [历史量值验证](mac-review-20261115/UPDATE_0.8.5.md)。模拟核对软件路径与指令换算，实际液量精度仍需实机测量。
 
-分发包最低支持 macOS 14，按芯片下载对应的 ZIP。包内含独立应用和迁移说明。安装包未经过 Apple 公证，Intel 和 macOS 14／15 尚未进行界面实测。自定义程序和本机参数可通过工作区 JSON 迁移。[Apple 芯片版](https://github.com/zhangyucheng0111/9210-pro/releases/download/v1.0.1/9210-Pro-Control-1.0.1-Mac-AppleSilicon.zip) · [Intel 版](https://github.com/zhangyucheng0111/9210-pro/releases/download/v1.0.1/9210-Pro-Control-1.0.1-Mac-Intel.zip) · [SHA-256 校验文件](https://github.com/zhangyucheng0111/9210-pro/releases/tag/v1.0.1)
+分发包最低支持 macOS 14，按芯片下载对应的 ZIP。包内含独立应用和迁移说明。安装包未经过 Apple 公证，Intel 和 macOS 14／15 尚未进行界面实测。自定义程序和本机参数可通过工作区 JSON 迁移。[Apple 芯片版](https://github.com/zhangyucheng0111/9210-pro/releases/download/v1.0.2/9210-Pro-Control-1.0.2-Mac-AppleSilicon.zip) · [Intel 版](https://github.com/zhangyucheng0111/9210-pro/releases/download/v1.0.2/9210-Pro-Control-1.0.2-Mac-Intel.zip) · [SHA-256 校验文件](https://github.com/zhangyucheng0111/9210-pro/releases/tag/v1.0.2)
 
 v0.6.1已通过arm64构建、签名及[独立界面验收](9210-pro-control/native/Tests/ui-verification-0.6.1.json)。当时核查界面功能、参数计算、最终发送字节与执行回执的对应关系：核心7,838项、速度2,858项、指令240项及模型126项通过；原169个动作全部可编译，121条历史指令精确匹配保留。详见 [v0.6.1更新说明](mac-review-20261115/UPDATE_0.6.1.md)。
 

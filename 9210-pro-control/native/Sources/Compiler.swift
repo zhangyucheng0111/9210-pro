@@ -6,7 +6,12 @@ struct CompiledStep: Identifiable {
     let bytes: Data?
     let fields: [String:Int]
     let positionMM: [Double]
-    var saved: JSONObject { ["id":id,"raw":step.raw,"sourceIndex":step.sourceIndex,"hex":bytes?.hex ?? "","fields":fields,"positionMM":positionMM] }
+    var deferredBlowout: DeferredBlowout? = nil
+    var saved: JSONObject {
+        var record:JSONObject=["id":id,"raw":step.raw,"sourceIndex":step.sourceIndex,"hex":bytes?.hex ?? "","fields":fields,"positionMM":positionMM]
+        if let deferredBlowout { record["deferredBlowout"]=deferredBlowout.saved }
+        return record
+    }
 }
 struct CommandSchema {
     let classes: [String:[JSONObject]]
@@ -292,6 +297,8 @@ struct Compiler {
             default: throw ControlError.invalid("未知辅助段 \(a)")
             }
         }
-        return CompiledStep(id:step.id,step:step,bytes:try schema.encode(bean,v),fields:v,positionMM:[x,y,Double(z)-raise])
+        let positionMM=[x,y,Double(z)-raise]
+        let deferredBlowout=try prepareBlowout(event:event,assists:assists,workingZ:positionMM[2],fields:&v)
+        return CompiledStep(id:step.id,step:step,bytes:try schema.encode(bean,v),fields:v,positionMM:positionMM,deferredBlowout:deferredBlowout)
     }
 }
