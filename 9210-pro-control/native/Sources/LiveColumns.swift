@@ -31,11 +31,12 @@ private struct LiveColumns<Left:View,Center:View,Right:View>:NSViewRepresentable
     let left:Left,center:Center,right:Right
     @Environment(\.isEnabled) private var enabled
     @Environment(\.colorScheme) private var colorScheme
+    @Environment(\.studioAccent) private var accent
     // Reinject environment values read by our controls below the hosting boundary.
     private func content<V:View>(_ v:V)->AnyView {
         AnyView(v.frame(maxWidth:.infinity,maxHeight:.infinity,alignment:.topLeading)
             .disabled(!enabled).environment(\.colorScheme,colorScheme)
-            .groupBoxStyle(StudioGroupBoxStyle()))
+            .studioTheme(accent))
     }
     private func host<V:View>(_ content:V)->NSHostingView<AnyView> {
         let view=NSHostingView(rootView:self.content(content));view.sizingOptions=[];view.clipsToBounds=true
@@ -84,7 +85,9 @@ final class PaneLayoutView:NSView {
     }
     required init?(coder:NSCoder) { fatalError("init(coder:) has not been implemented") }
     func configure(left:Double,right:Double,enabled:Bool) {
-        savedLeft=left;savedRight=right;leftDivider.enabled=enabled;rightDivider.enabled=enabled
+        leftDivider.enabled=enabled;rightDivider.enabled=enabled
+        guard left != savedLeft || right != savedRight else { return }
+        savedLeft=left;savedRight=right
         needsLayout=true
     }
     override func layout() { super.layout();placePanes() }
@@ -118,8 +121,8 @@ final class PaneDivider:NSView {
     override func acceptsFirstMouse(for event:NSEvent?)->Bool { true }
     override func resetCursorRects() { addCursorRect(bounds,cursor:.resizeLeftRight) }
     override func draw(_ dirtyRect:NSRect) {
-        NSColor.windowBackgroundColor.setFill();bounds.fill()
-        NSColor.secondaryLabelColor.withAlphaComponent(0.38).setFill();NSRect(x:bounds.midX-0.5,y:0,width:1,height:bounds.height).fill()
+        NSColor.white.setFill();bounds.fill()
+        NSColor.black.withAlphaComponent(0.12).setFill();NSRect(x:bounds.midX-0.5,y:0,width:1,height:bounds.height).fill()
         NSColor.secondaryLabelColor.withAlphaComponent(0.65).setFill();NSBezierPath(roundedRect:NSRect(x:bounds.midX-1,y:bounds.midY-10,width:2,height:20),xRadius:1,yRadius:1).fill()
     }
     override func mouseDown(with event:NSEvent) {
@@ -134,10 +137,10 @@ final class PaneDivider:NSView {
     }
     private func width(at event:NSEvent)->Double? {
         guard let drag=drag else { return nil }
-        return min(max(drag.start+Double(event.locationInWindow.x-drag.origin)*(reversed ? -1 : 1),minimum),maximum)
+        return min(max((drag.start+Double(event.locationInWindow.x-drag.origin)*(reversed ? -1 : 1)).rounded(),minimum),maximum)
     }
     override func mouseDragged(with event:NSEvent) {
-        if let width=width(at:event) { onResize?(width) }
+        if let width=width(at:event),width != actual { onResize?(width) }
     }
     override func mouseUp(with event:NSEvent) {
         guard let width=width(at:event),let drag=drag else { return }

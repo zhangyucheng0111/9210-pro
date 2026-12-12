@@ -4,6 +4,7 @@ struct SegmentedAspirationView:View {
     @ObservedObject var model:AppModel
     @ObservedObject var bluetooth:BluetoothController
     let visible:Bool
+    let wide:Bool
     @State private var startZ=""
     @State private var endZ=""
     @State private var volume="1"
@@ -64,25 +65,22 @@ struct SegmentedAspirationView:View {
             .onChange(of:range,initial:true) { _,_ in synchronizeHead() }
     }
     private var panel:some View {
-            VStack(alignment:.leading,spacing:20) {
-                Text("先抬到 Z0 并定位到所选板位 XY，再按正常速度到起始 Z，逐段执行“缓降 → 吸液”，完成后回到 Z0。")
-                    .font(StudioTypography.caption).foregroundStyle(.secondary)
-                section("板位与孔位") {
-                    Picker("吸液板位",selection:Binding(get:{ settings.segmentedPlate },set:{ model.setManualSegmentedPosition(number:$0) })) {
-                        if !plates.contains(where:{ $0.integer("Number")==settings.segmentedPlate }) { Text("请选择吸液板位").tag(settings.segmentedPlate) }
-                        ForEach(plates,id:\.plateID) { plate in
-                            Text("T\(plate.integer("Number")) · \(plate.object("Material").text("Name","未设置耗材"))").tag(plate.integer("Number"))
-                        }
-                    }.frame(maxWidth:500)
+        let selection=Binding(get:{ settings.segmentedPlate },set:{ model.setManualSegmentedPosition(number:$0) })
+        return ManualPlateLayout(plates:plates,selection:selection,wide:wide,locked:model.manualControlsLocked) {
+            VStack(alignment:.leading,spacing:14) {
+                VStack(alignment:.leading,spacing:8) {
+                    HStack {
+                        Text("位置与孔位").font(StudioTypography.section)
+                        Spacer()
+                        PlateSelectionLabel(plates:plates,number:settings.segmentedPlate)
+                    }
                     if let plate=plates.first(where:{ $0.integer("Number")==settings.segmentedPlate }),!plate.object("Material").isEmpty {
                         DisclosureGroup("起始孔位 \(WellAddress.label(row:settings.segmentedRow,column:settings.segmentedColumn))",isExpanded:$showWells) {
                             StepPositionFields(raw:positionRaw,plates:plates).frame(maxWidth:440).padding(.top,8)
                         }
                     }
-                    if case .success(let value)=request,let coordinate=try? model.compiler.compileManualSegmentedAspiration(value,settings:settings) {
-                        Text("目标 X \(formatNumber(coordinate.positionMM[0])) / Y \(formatNumber(coordinate.positionMM[1])) mm · Z 使用下方起止高度")
-                            .font(StudioTypography.caption).monospacedDigit().foregroundStyle(.secondary)
-                    }
+                    Text("先抬到 Z0 并定位到所选板位 XY，再按正常速度到起始 Z，逐段执行“缓降 → 吸液”，完成后回到 Z0。")
+                        .font(StudioTypography.caption).foregroundStyle(.secondary)
                 }.disabled(model.manualControlsLocked)
                 Divider()
                 section("下降范围") {
@@ -151,7 +149,7 @@ struct SegmentedAspirationView:View {
                         HStack {
                             Button(model.mode=="simulation" ? "模拟分段吸液" : "开始分段吸液") {
                                 if case .success(let value)=request { model.executeSegmentedAspiration(value) }
-                            }.buttonStyle(.borderedProminent).controlSize(.large).disabled(!canStart)
+                            }.buttonStyle(StudioButtonStyle(primary:true)).disabled(!canStart)
                             Button("停止",role:.destructive) { model.stop() }
                                 .disabled(!model.manualBusy || model.isStopping)
                             Button("加入当前程序") {
@@ -172,6 +170,7 @@ struct SegmentedAspirationView:View {
                     }
                 }
             }
+        }
     }
 
     private func section<Content:View>(_ title:String,@ViewBuilder content:()->Content)->some View {
@@ -183,8 +182,8 @@ struct SegmentedAspirationView:View {
 
     private func parameter(_ label:String,text:Binding<String>,unit:String="")->some View {
         HStack(spacing:8) {
-            Text(label).frame(width:84,alignment:.leading)
-            ValidatedNumericField(label,text:text,rule:parameterRule(label)).frame(width:80)
+            Text(label).frame(width:72,alignment:.leading)
+            ValidatedNumericField(label,text:text,rule:parameterRule(label)).frame(width:72)
             Text(unit).foregroundStyle(.secondary).frame(width:24,alignment:.leading)
         }.studioParameterRow().disabled(model.manualControlsLocked)
     }

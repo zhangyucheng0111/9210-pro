@@ -1,6 +1,7 @@
 import SwiftUI
 
 struct LibrarySettingsView:View {
+    @Environment(\.studioAccent) private var accent
     @ObservedObject var model:AppModel
     @State private var tableName="Curve"
     @State private var index:Int?=0
@@ -38,18 +39,7 @@ struct LibrarySettingsView:View {
         return selected.keys.sorted().filter { !["curve_id","liquid_compensation_id","isSelect"].contains($0) }
     }
     var body:some View {
-        VStack(spacing:0) {
-            HStack {
-                Text("液体与耗材").font(StudioTypography.pageTitle)
-                Spacer()
-                Picker("资料",selection:$tableName) { ForEach(categories,id:\.self) { key in Text(names[key] ?? key).tag(key) } }.pickerStyle(.segmented).frame(maxWidth:520)
-            }.padding(20)
-            Divider()
-            LiveTwoColumns(leftWidth:$leftWidth,minimum:260,rightMinimum:420,label:"调整资料列表与参数栏宽度",left:libraryList,right:detail)
-            Divider()
-            Text(tableName=="Consumables" ? "耗材库修改后，可在“位置 / 底板”中重新应用到板位。普通板行列偏移均沿用 X 孔距，384 孔板行偏移使用 Y 孔距。容量、通道、尺寸和偏移不会自动改变板位坐标。" : "液体 ID 关联曲线、补偿与步骤；模块筛选仅改变显示范围。")
-                .font(StudioTypography.caption).foregroundStyle(.secondary).frame(maxWidth:.infinity,alignment:.leading).padding(.horizontal,20).padding(.vertical,12)
-        }
+        LiveTwoColumns(leftWidth:$leftWidth,minimum:280,rightMinimum:420,label:"调整资料列表与参数栏宽度",left:libraryList,right:detail)
         .disabled(model.manualControlsLocked)
         .onChange(of:tableName) { reconcileSelection() }
         .onChange(of:moduleFilter) { reconcileSelection() }
@@ -69,28 +59,39 @@ struct LibrarySettingsView:View {
     private var libraryList:some View {
         let rows=self.rows, visibleIndices=self.visibleIndices
         return VStack(alignment:.leading,spacing:0) {
-            VStack(alignment:.leading,spacing:12) {
-                HStack {
-                    Text(names[tableName] ?? tableName).font(.system(size:13,weight:.semibold))
-                    Spacer()
-                    Text(moduleFilter != nil && moduleKey != nil ? "\(visibleIndices.count) / \(rows.count) 条" : "\(rows.count) 条").font(StudioTypography.caption).foregroundStyle(.secondary)
+            Text("液体与耗材").font(StudioTypography.paneTitle).padding([.horizontal,.top],16)
+            Picker("资料",selection:$tableName) {
+                ForEach(categories,id:\.self) { key in
+                    let title=names[key] ?? key
+                    Text(key=="LiquidParameters" ? title : title.replacingOccurrences(of:"液体",with:"")).tag(key)
                 }
+            }.pickerStyle(.segmented).labelsHidden().padding(14)
+            StudioRule()
+            HStack {
+                Text(names[tableName] ?? tableName).font(StudioTypography.section)
+                Text(moduleFilter != nil && moduleKey != nil ? "\(visibleIndices.count) / \(rows.count) 条" : "\(rows.count) 条").font(StudioTypography.caption).foregroundStyle(Style.secondaryInk)
+                Spacer(minLength:0)
                 if moduleKey != nil {
                     Picker("按模块查看",selection:$moduleFilter) {
                         Text("全部模块").tag(Optional<Int>.none)
                         ForEach(modules,id:\.self) { module in Text(moduleLabel(module)).tag(Optional(module)) }
-                    }.accessibilityLabel("按模块查看")
+                    }.labelsHidden().tint(Style.ink).accessibilityLabel("按模块查看")
                 }
-            }.padding(16)
-            Divider()
-            List(selection:$index) {
-                ForEach(visibleIndices,id:\.self) { i in
-                    VStack(alignment:.leading,spacing:5) {
-                        Text(rowName(rows[i])).font(StudioTypography.row).lineLimit(2)
-                        Text(rowDetail(rows[i])).font(StudioTypography.metadata).studioMetadata(selected:index==i).lineLimit(2)
-                    }.frame(maxWidth:.infinity,minHeight:44,alignment:.leading).padding(.vertical,7).tag(i).listRowSeparator(.visible)
-                }
-            }.listStyle(.inset)
+            }.padding(.horizontal,16).frame(height:52)
+            StudioSelectionList(items:visibleIndices,selection:index,select:{ index=$0 }) { source,active in
+                Button { index=source } label:{
+                    HStack(spacing:12) {
+                        Image(systemName:tableName=="Consumables" ? "square.grid.3x3" : "drop")
+                            .font(.system(size:15)).accessibilityHidden(true)
+                        VStack(alignment:.leading,spacing:5) {
+                            Text(rowName(rows[source])).font(StudioTypography.row).lineLimit(2)
+                            Text(rowDetail(rows[source])).font(StudioTypography.metadata).monospacedDigit()
+                                .foregroundStyle(Style.secondaryInk).lineLimit(2)
+                        }
+                    }.frame(maxWidth:.infinity,minHeight:40,alignment:.leading).padding(.horizontal,12).padding(.vertical,9)
+                }.buttonStyle(StudioChoiceStyle(selected:active)).accessibilityAddTraits(active ? .isSelected : [])
+                    .padding(.vertical,2)
+            }.padding(.horizontal,10)
                 .overlay {
                     if visibleIndices.isEmpty {
                         VStack(spacing:8) {
@@ -99,38 +100,34 @@ struct LibrarySettingsView:View {
                         }.allowsHitTesting(false)
                     }
                 }
-            Divider()
+            StudioRule()
             HStack {
-                Button("新增…") { beginNewRecord() }
-                Button("复制") { duplicateRecord() }.disabled(selected.isEmpty)
+                Button { beginNewRecord() } label:{ Label("新增",systemImage:"plus") }
+                Button { duplicateRecord() } label:{ Label("复制",systemImage:"doc.on.doc") }.disabled(selected.isEmpty)
                 Spacer(minLength:8)
                 Button("删除",role:.destructive) { deleteRecord() }.disabled(selected.isEmpty)
-            }.padding(14)
-        }
+            }.buttonStyle(StudioButtonStyle(compact:true)).padding(14)
+        }.background(Style.surface)
     }
     private var detail:some View {
         VStack(alignment:.leading,spacing:0) {
             if !selected.isEmpty {
                 HStack {
-                    Text(rowName(selected)).font(StudioTypography.paneTitle).lineLimit(2)
-                    Spacer()
+                    Text(rowName(selected)).font(StudioTypography.pageTitle).lineLimit(2)
+                    Spacer(minLength:8)
+                    Button("完整参数…") { draft=selected;showJSON=true }.buttonStyle(StudioButtonStyle(compact:true))
                     ContextSaveControls(model:model,title:tableName=="Consumables" ? "保存耗材" : "保存液体")
                 }.padding(20)
-                Divider()
                 RecordFields(title:rowName(selected),object:Binding(get:{ selected },set:{ value in replace(value) }),keys:editableKeys,showsTitle:false)
-                Divider()
-                HStack {
-                    Button("完整参数…") { draft=selected;showJSON=true }
-                    Spacer()
-                    if tableName=="Consumables" {
-                        Text("容量、通道和尺寸不会自动改变板位坐标。")
-                            .font(StudioTypography.caption).foregroundStyle(.secondary)
-                    }
-                }.padding(16)
+                HStack(alignment:.firstTextBaseline,spacing:8) {
+                    Image(systemName:"info.circle").accessibilityHidden(true)
+                    Text(tableName=="Consumables" ? "修改后可在“位置 / 底板”重新应用耗材。普通板行列偏移均沿用 X 孔距，384 孔板行偏移使用 Y 孔距。容量、通道、尺寸和偏移不会自动改变板位坐标。" : "液体 ID 关联曲线、补偿与步骤。模块筛选只改变显示范围。")
+                }.font(StudioTypography.metadata).foregroundStyle(Style.secondaryInk).padding(.horizontal,24).padding(.vertical,16)
+                    .fixedSize(horizontal:false,vertical:true)
             } else {
                 Text("选择一条记录查看参数").font(StudioTypography.body).foregroundStyle(.secondary).frame(maxWidth:.infinity,maxHeight:.infinity)
             }
-        }
+        }.frame(maxWidth:960).frame(maxWidth:.infinity,maxHeight:.infinity,alignment:.top).background(accent.canvas)
     }
     private func moduleLabel(_ module:Int)->String { module>0 ? "\(module) µL" : "未指定模块" }
     private func rowName(_ row:JSONObject)->String {

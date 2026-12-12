@@ -1,41 +1,56 @@
 import SwiftUI
 import AppKit
 struct ProgramView:View {
-    @ObservedObject var model:AppModel
+    let model:AppModel
     @State private var showSpeeds=false
     @State private var showCopy=false
     @State private var showPositions=false
-    private static let defaultListWidth=244.0
+    private static let defaultListWidth=264.0
     @AppStorage("programListWidth") private var leftWidth=Self.defaultListWidth
     @AppStorage("programInspectorWidth") private var rightWidth=420.0
     var body:some View {
-        LiveProgramColumns(leftWidth:$leftWidth,rightWidth:$rightWidth,left:ProgramLibraryView(model:model,resetWidths:{ leftWidth=Self.defaultListWidth;rightWidth=420 }),center:editor,right:inspector)
+        LiveProgramColumns(leftWidth:$leftWidth,rightWidth:$rightWidth,
+            left:ProgramLibraryView(model:model,resetWidths:{ leftWidth=Self.defaultListWidth;rightWidth=420 }),
+            center:ProgramEditor(model:model,showSpeeds:$showSpeeds,showCopy:$showCopy,showPositions:$showPositions),
+            right:ProgramInspector(model:model))
         .sheet(isPresented:$showSpeeds) { ProgramSpeedsSheet(model:model) }
         .sheet(isPresented:$showCopy) { CopyStepsSheet(model:model) }
         .sheet(isPresented:$showPositions) { BatchPositionsSheet(model:model) }
     }
-    var editor:some View {
+}
+
+private struct ProgramEditor:View {
+    @ObservedObject var model:AppModel
+    @Environment(\.studioAccent) private var accent
+    @Binding var showSpeeds:Bool
+    @Binding var showCopy:Bool
+    @Binding var showPositions:Bool
+    var body:some View {
+        let count=model.chosenStepIDs.count
         VStack(spacing:0) {
             if model.program != nil {
                 programFields.padding(.horizontal,20).padding(.top,19).padding(.bottom,16)
                 Divider()
                 VStack(spacing:10) {
                     HStack(spacing:8) {
-                        Text("步骤").font(.system(size:13,weight:.semibold))
-                        Text("\(model.program?.steps.count ?? 0)").font(.system(size:11)).foregroundStyle(.secondary).monospacedDigit()
+                        Text("步骤").font(StudioTypography.paneTitle)
+                        Text("\(model.program?.steps.count ?? 0)").font(StudioTypography.metadata).monospacedDigit()
+                            .padding(.horizontal,8).padding(.vertical,3).background(Style.tableHeader,in:Capsule())
                         Spacer(minLength:0)
-                        Menu { ForEach([1,2,3,4,5,6,7,9],id:\.self) { type in Button(Step.actionNames[type]!) { model.addStep(type) } } } label:{ Label("添加动作",systemImage:"plus") }
+                        Button { model.undoEdit() } label:{ Image(systemName:"arrow.uturn.backward").frame(width:25,height:26) }.buttonStyle(StudioChoiceStyle(selected:false)).help("撤销").accessibilityLabel("撤销").disabled(!model.canUndo)
+                        Button { model.redoEdit() } label:{ Image(systemName:"arrow.uturn.forward").frame(width:25,height:26) }.buttonStyle(StudioChoiceStyle(selected:false)).help("重做").accessibilityLabel("重做").disabled(!model.canRedo)
+                        Divider().frame(height:16)
                         Menu("编排") {
                             Button("组合循环…") { model.showLoop=true }.disabled(model.program?.steps.isEmpty != false)
-                            Button("复制所选（\(model.chosenStepIDs.count)）…") { showCopy=true }.disabled(model.chosenStepIDs.isEmpty)
-                            Button("批量改行列…") { showPositions=true }.disabled(model.chosenStepIDs.isEmpty)
-                        }
-                        Button { model.undoEdit() } label:{ Image(systemName:"arrow.uturn.backward") }.help("撤销").accessibilityLabel("撤销").disabled(!model.canUndo)
-                        Button { model.redoEdit() } label:{ Image(systemName:"arrow.uturn.forward") }.help("重做").accessibilityLabel("重做").disabled(!model.canRedo)
-                    }.controlSize(.small).disabled(model.programEditingLocked)
-                }.padding(.horizontal,16).padding(.top,14).padding(.bottom,12)
+                            Button("复制所选（\(count)）…") { showCopy=true }.disabled(count==0)
+                            Button("批量改行列…") { showPositions=true }.disabled(count==0)
+                        }.menuStyle(.borderlessButton).fixedSize()
+                        Menu { ForEach([1,2,3,4,5,6,7,9],id:\.self) { type in Button(Step.actionNames[type]!) { model.addStep(type) } } } label:{ Label("添加动作",systemImage:"plus") }
+                            .menuStyle(.borderlessButton).foregroundStyle(accent.ink).fixedSize()
+                    }.buttonStyle(.borderless).disabled(model.programEditingLocked)
+                }.padding(.horizontal,16).padding(.vertical,9)
                 stepTable
-                HStack { Text("双击运行 · 拖动排序 · ⌘ 多选 · ⇧ 连选 · ⌘C／⌘V");Spacer();if model.chosenStepIDs.count>1 { Text("已选 \(model.chosenStepIDs.count) 步") } }.font(StudioTypography.caption).foregroundStyle(.secondary).padding(.horizontal,18).padding(.vertical,8)
+                HStack { Text("双击运行 · 拖动排序 · ⌘ 多选 · ⇧ 连选 · ⌘C／⌘V");Spacer();if count>1 { Text("已选 \(count) 步") } }.font(StudioTypography.caption).foregroundStyle(.secondary).padding(.horizontal,18).padding(.vertical,8)
                 if let problem=model.compileError { Text(problem).font(StudioTypography.caption).foregroundStyle(.red).frame(maxWidth:.infinity,alignment:.leading).padding(.horizontal,18).padding(.bottom,10) }
                 Divider()
                 runControls.padding(14)
@@ -49,43 +64,67 @@ struct ProgramView:View {
             }
         }.background(Style.surface)
     }
-    private var stepTable:some View { StepTableView(model:model) }
-    var inspector:some View {
+    private var stepTable:some View { StepTableView(model:model,selection:model.selectedSteps) }
+}
+
+private struct ProgramInspector:View {
+    @ObservedObject var model:AppModel
+    @Environment(\.studioAccent) private var accent
+    var body:some View {
         ScrollView {
-            VStack(alignment:.leading,spacing:14) {
+            VStack(alignment:.leading,spacing:12) {
                 if let step=model.step {
-                    VStack(alignment:.leading,spacing:5) {
+                    HStack(spacing:10) {
+                        if let index=model.stepIndices[step.id] {
+                            Text(String(format:"%02d",index+1)).font(StudioTypography.section).monospacedDigit()
+                                .foregroundStyle(accent.ink).padding(.horizontal,8).padding(.vertical,5)
+                                .background(accent.fill.opacity(0.11),in:RoundedRectangle(cornerRadius:8))
+                        }
                         Text(step.name+"参数").font(StudioTypography.paneTitle)
-                        Text(step.detail).font(StudioTypography.metadata).foregroundStyle(.secondary)
+                        Spacer(minLength:0)
+                        Menu {
+                            Button("上移") { model.moveStep(-1) }
+                            Button("下移") { model.moveStep(1) }
+                            Button("复制") { model.duplicateStep() }
+                            Divider()
+                            Button("删除",role:.destructive) { model.deleteStep() }
+                        } label:{ Image(systemName:"ellipsis.circle") }
+                            .menuStyle(.borderlessButton).fixedSize().help("步骤操作").accessibilityLabel("步骤操作")
                     }
-                    if model.chosenStepIDs.count>1 {
-                        Text("已选 \(model.chosenStepIDs.count) 步。下方参数编辑当前这一步；复制、移动、删除作用于全部所选步骤。").font(StudioTypography.caption).foregroundStyle(.secondary)
+                    let count=model.chosenStepIDs.count
+                    if count>1 {
+                        Text("已选 \(count) 步。下方参数编辑当前这一步，复制、移动、删除作用于全部所选步骤。").font(StudioTypography.caption).foregroundStyle(.secondary)
                     }
-                    HStack(spacing:6) {
-                        Button("上移") { model.moveStep(-1) }
-                        Button("下移") { model.moveStep(1) }
-                        Button("复制") { model.duplicateStep() }
-                        Button("删除",role:.destructive) { model.deleteStep() }
-                    }.controlSize(.small)
                     Divider()
                     if step.event==8 {
                         Text(step.detail)
                         Button("编辑循环内步骤…") { model.showLoopEditor=true }
                         Button("解组为普通步骤") { model.ungroupLoop() }
                     } else {
-                        StepFields(raw:Binding(get:{ model.selectedRaw },set:{ model.selectedRaw=$0 }),plates:model.plateList,liquids:model.workspace.tables["LiquidParameters"] as? [JSONObject] ?? [],range:model.programHeadRange)
-                            .id(step.id)
+                        StepFields(raw:Binding(get:{
+                            model.selectedStep==step.id ? model.selectedRaw : step.raw
+                        },set:{ value in
+                            if model.selectedStep==step.id { model.selectedRaw=value }
+                        }),plates:model.plateList,liquids:model.workspace.tables["LiquidParameters"] as? [JSONObject] ?? [],range:model.programHeadRange,stepID:step.id)
+                            .id(model.selection)
                     }
                     Divider().padding(.top,4)
                     Button("完整参数…") { model.editRaw() }.controlSize(.small)
                 } else { Text("添加或选择一个步骤").foregroundStyle(.secondary) }
-            }.padding(20).frame(maxWidth:.infinity,alignment:.leading).disabled(model.programEditingLocked)
-        }.background(Style.canvas)
+            }.padding(.vertical,18).padding(.horizontal,16).frame(maxWidth:.infinity,alignment:.leading).disabled(model.programEditingLocked)
+        }.background(Style.surface)
     }
+}
+
+private extension ProgramEditor {
     var programFields:some View {
         VStack(alignment:.leading,spacing:12) {
             HStack(spacing:8) {
-                TextField("程序名称",text:Binding(get:{ model.program?.name ?? "" },set:{ value in model.mutate { $0.name=value } }))
+                let programID=model.selection
+                TextField("程序名称",text:Binding(get:{ model.program?.name ?? "" },set:{ value in
+                    guard model.selection==programID,model.program?.name != value else { return }
+                    model.mutate { $0.name=value }
+                }))
                     .textFieldStyle(.plain).font(StudioTypography.pageTitle).help("点击编辑程序名称").accessibilityLabel("程序名称")
                 Image(systemName:"pencil").font(.system(size:12)).foregroundStyle(.secondary).accessibilityHidden(true)
                 ContextSaveControls(model:model,title:"保存程序",programScoped:true)
@@ -116,7 +155,7 @@ struct ProgramView:View {
     }
     var runControls:some View {
         ViewThatFits(in:.horizontal) {
-            HStack(spacing:12) { checkButton;Spacer(minLength:12);executionButtons }.fixedSize(horizontal:true,vertical:false)
+            HStack(spacing:12) { checkButton;Spacer(minLength:12);executionButtons }
             VStack(alignment:.leading,spacing:10) {
                 checkButton
                 HStack { Spacer(minLength:0);executionButtons }
@@ -124,13 +163,14 @@ struct ProgramView:View {
         }.frame(maxWidth:.infinity,alignment:.trailing).controlSize(.regular)
     }
     private var checkButton:some View {
-        Button("检查程序") { model.compileSelected();if model.compileError == nil { model.notice="检查通过 · \(model.compiled.count) 个执行动作" } }.disabled(model.manualControlsLocked)
+        Button("检查程序") { model.compileSelected();if model.compileError == nil { model.notice="检查通过 · \(model.compiled.count) 个执行动作" } }
+            .buttonStyle(StudioButtonStyle()).disabled(model.manualControlsLocked)
     }
     private var executionButtons:some View {
         HStack {
             if model.isRunning && !model.isRunningSingleStep { Button(model.paused ? "继续" : "暂停后续步骤") { model.togglePause() }.disabled(model.isStopping) }
             else {
-                Button { model.start() } label:{ Label(model.mode == "simulation" ? "模拟整个程序" : "运行整个程序",systemImage:"play.fill") }.buttonStyle(.borderedProminent).disabled(model.manualControlsLocked || model.program?.steps.isEmpty != false)
+                Button { model.start() } label:{ Label(model.mode == "simulation" ? "模拟整个程序" : "运行整个程序",systemImage:"play.fill") }.buttonStyle(StudioButtonStyle(primary:true)).disabled(model.manualControlsLocked || model.program?.steps.isEmpty != false)
             }
         }
     }
@@ -155,7 +195,10 @@ struct CopyStepsSheet:View {
     @Environment(\.dismiss) private var dismiss
     @State private var copies="1"
     @State private var after="0"
-    var indices:[Int] { (model.program?.steps ?? []).enumerated().filter { model.chosenStepIDs.contains($0.element.id) }.map { $0.offset+1 } }
+    var indices:[Int] {
+        let indices=model.stepIndices
+        return model.chosenStepIDs.compactMap { indices[$0].map { $0+1 } }.sorted()
+    }
     private let copiesRule=NumericRule.integer(min:1,max:100)
     private var afterRule:NumericRule { .integer(min:0,max:model.program?.steps.count ?? 0) }
     private var addedCount:Int? {
@@ -209,8 +252,9 @@ struct BatchPositionsSheet:View {
         guard var p=model.program else { return ("请选择程序",false) }
         guard let target=positions else { return ("行列偏移请输入−48到48的整数。",false) }
         do {
-            try p.changePositions(ids:model.chosenStepIDs,workspace:model.workspace,row:target.row,column:target.column,relative:relative)
-            let selected=p.steps.filter { model.chosenStepIDs.contains($0.id) }
+            let ids=model.chosenStepIDs
+            try p.changePositions(ids:ids,workspace:model.workspace,row:target.row,column:target.column,relative:relative)
+            let selected=p.steps.filter { ids.contains($0.id) }
             let count=selected.reduce(0) { $0 + ($1.event==8 ? $1.raw.array("loop_steps").filter { (1...5).contains($0.integer("event_type")) || $0.integer("event_type")==9 }.count : ((1...5).contains($1.event) || $1.event==9 ? 1 : 0)) }
             if count==0 { return ("所选步骤没有可调整的孔位",false) }
             let summary=selected.prefix(5).map { $0.name+" · "+$0.detail }.joined(separator:"\n")
@@ -256,9 +300,10 @@ struct StepPositionFields:View {
                 }
             }.frame(height:24+Double(rows)*(cellSize+4))
                 .background { GeometryReader { geometry in
-                    let size=max(18,min(60,((geometry.size.width-28)/Double(columns)-4).rounded(.down)))
+                    let size=max(columns<=12 ? 14.0 : 18.0,min(42,((geometry.size.width-28)/Double(columns)-4).rounded(.down)))
                     Color.clear.onChange(of:size,initial:true) { _,new in if cellSize != new { cellSize=new } }
                 } }
+                .padding(.vertical,10).padding(.horizontal,6).background(Style.canvas,in:RoundedRectangle(cornerRadius:14))
             if valid {
                 Text("起点 \(WellAddress.label(row:row,column:column)) → \(WellAddress.label(row:rows-1,column:columns-1)) · \((rows-row)*(columns-column)) 孔").font(StudioTypography.caption).monospacedDigit()
             }

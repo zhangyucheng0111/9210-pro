@@ -12,7 +12,7 @@ struct ValidatedNumericField:View {
     var body:some View {
         TextField(title,text:$text)
             .studioInput()
-            .overlay(RoundedRectangle(cornerRadius:5).stroke(rule.isValid(text) ? Color.clear : Color.red.opacity(0.8),lineWidth:1))
+            .overlay(RoundedRectangle(cornerRadius:8).stroke(rule.isValid(text) ? Color.clear : Color.red.opacity(0.8),lineWidth:1).allowsHitTesting(false))
             .frame(idealWidth:112,maxWidth:160)
             .help(rule.hint)
             .accessibilityLabel(title)

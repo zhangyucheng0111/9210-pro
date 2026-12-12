@@ -229,7 +229,8 @@ final class WireStream {
 
 struct Step: Identifiable {
     var id: String
-    var raw: JSONObject
+    private(set) var displayRevision=UUID()
+    var raw: JSONObject { didSet { displayRevision=UUID() } }
     var sourceIndex: Int
     var event: Int { raw.integer("event_type") }
     var name: String { [1:"装头",2:"卸头",3:"吸液",4:"排液",5:"混匀",6:"震荡",7:"等待",8:"循环",9:"分段下降吸液"][event] ?? "未知动作" }
@@ -299,9 +300,10 @@ struct Program: Identifiable {
 
 struct Workspace {
     var tables: [String:Any]
-    var programs: [Program]
+    private(set) var programsRevision=UUID()
+    var programs: [Program] { didSet { programsRevision=UUID() } }
     var source: String
-    var deletedPrograms:[Program] = []
+    var deletedPrograms:[Program] = [] { didSet { programsRevision=UUID() } }
     var manualControls:ManualControlSettings? = nil
     var programFolders:[ProgramFolder] = []
     var programFolderAssignments:[String:String] = [:]

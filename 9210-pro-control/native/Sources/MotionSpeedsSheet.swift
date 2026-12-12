@@ -51,9 +51,9 @@ struct MotionSpeedsSheet:View {
                         if !(1...10).contains(gear) { Text("请选择").tag(gear) }
                         ForEach(1...10,id:\.self) { Text("\($0)").tag($0) }
                     }.labelsHidden().frame(width:88).accessibilityLabel((ProgramSpeed.labels[type] ?? type)+" 档位")
-                    ValidatedNumericField("加速度",text:number(type,acceleration:true),rule:.integer(min:0,max:255)).multilineTextAlignment(.trailing).monospacedDigit().frame(width:88)
+                    ValidatedNumericField("加速度",text:number(type,acceleration:true),rule:SpeedTable.valueRule).multilineTextAlignment(.trailing).monospacedDigit().frame(width:88)
                         .accessibilityLabel((ProgramSpeed.labels[type] ?? type)+" 加速度")
-                    ValidatedNumericField("速度",text:number(type,acceleration:false),rule:.integer(min:0,max:255)).multilineTextAlignment(.trailing).monospacedDigit().frame(width:88)
+                    ValidatedNumericField("速度",text:number(type,acceleration:false),rule:SpeedTable.valueRule).multilineTextAlignment(.trailing).monospacedDigit().frame(width:88)
                         .accessibilityLabel((ProgramSpeed.labels[type] ?? type)+" 速度")
                 }.textFieldStyle(.roundedBorder).frame(maxWidth:.infinity,minHeight:44,alignment:.leading)
                 if type != ProgramSpeed.types.last { Divider() }
@@ -80,7 +80,7 @@ struct MotionSpeedsSheet:View {
         .onAppear { resetDrafts(initialValues) }
     }
     private func integer(_ text:String)->Int? {
-        NumericRule.integer(min:0,max:255).intValue(text)
+        SpeedTable.valueRule.intValue(text)
     }
     private func setDraft(_ type:String,setting:ProgramSpeed) {
         values[type]=setting

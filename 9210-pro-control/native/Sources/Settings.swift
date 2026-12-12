@@ -1,6 +1,10 @@
 import Foundation
 
 extension Workspace {
+    var plungerZeroReference:String {
+        let stored=config.text("imbZero").trimmingCharacters(in:.whitespacesAndNewlines)
+        return stored.isEmpty ? "10.89" : stored
+    }
     mutating func updatePlate(tableID:Int,number:Int,_ change:(inout JSONObject)->Void) {
         var tables=self.tables["WorkTable"] as? [JSONObject] ?? []
         guard let t=tables.firstIndex(where:{ $0.integer("id")==tableID }) else { return }

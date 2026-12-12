@@ -58,6 +58,12 @@ struct ReplyMatcher {
 /// JSON serialization and file IO are serialized off the UI thread.
 final class FileWriter {
     private let queue=DispatchQueue(label:"9210.workspace.writer",qos:.utility)
+    func writeWorkspace(_ workspace:Workspace,selection:String?,to url:URL,completion:@escaping (Error?)->Void) {
+        queue.async {
+            do { try self.performWrite(workspace.saved(selecting:selection),to:url);completion(nil) }
+            catch { completion(error) }
+        }
+    }
     func write(_ object:JSONObject,to url:URL,completion:((Error?)->Void)?=nil) {
         queue.async {
             do { try self.performWrite(object,to:url);completion?(nil) }

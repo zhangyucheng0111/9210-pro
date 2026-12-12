@@ -8,9 +8,11 @@ struct WellGrid:NSViewRepresentable {
     let cellSize:Double
     let select:(Int,Int)->Void
     @Environment(\.isEnabled) private var enabled
+    @Environment(\.studioAccent) private var accent
     func makeNSView(context:Context)->WellGridView { WellGridView() }
     func updateNSView(_ view:WellGridView,context:Context) {
         view.select=select
+        view.accent=accent
         view.update(rows:rows,columns:columns,row:row,column:column,size:cellSize,enabled:enabled)
     }
     func sizeThatFits(_ proposal:ProposedViewSize,nsView:WellGridView,context:Context)->CGSize? {
@@ -19,10 +21,22 @@ struct WellGrid:NSViewRepresentable {
 }
 
 @MainActor final class WellGridView:NSView {
+    var accent=StudioAccent.standard {
+        didSet { if oldValue != accent { needsDisplay=true } }
+    }
     private(set) var rows=0,columns=0,row=0,column=0
     private var size=18.0,enabled=true
     private var pressed:Int?
     private var keyboardFocus:Int?
+    private var tracking:NSTrackingArea?
+    private var hovered:Int? {
+        didSet {
+            guard hovered != oldValue else { return }
+            let fallback=window?.firstResponder===self ? keyboardFocus ?? start : start
+            invalidateHighlight(oldValue ?? fallback)
+            invalidateHighlight(hovered ?? fallback)
+        }
+    }
     private var elements:[WellButton]=[]
     var select:((Int,Int)->Void)?
     override var isFlipped:Bool { true }
@@ -41,6 +55,7 @@ struct WellGrid:NSViewRepresentable {
         guard shapeChanged || selectionChanged || self.size != size || self.enabled != enabled else { return }
         self.rows=rows;self.columns=columns;self.row=row;self.column=column;self.size=size;self.enabled=enabled
         if shapeChanged { elements=[];keyboardFocus=nil;pressed=nil }
+        if shapeChanged || !enabled { hovered=nil }
         if selectionChanged || !enabled { keyboardFocus=nil;pressed=nil }
         if shapeChanged || selectionChanged,window != nil { NSAccessibility.post(element:self,notification:.selectedChildrenChanged) }
         needsDisplay=true
@@ -57,15 +72,33 @@ struct WellGrid:NSViewRepresentable {
         guard columns>0 else { return .zero }
         return NSRect(x:28+Double(index%columns)*pitch,y:24+Double(index/columns)*pitch,width:size,height:size)
     }
+    private func invalidateHighlight(_ index:Int?) {
+        guard let index,enabledAt(index) else { return }
+        let cell=rect(at:index)
+        setNeedsDisplay(cell.insetBy(dx:-2,dy:-2))
+        setNeedsDisplay(NSRect(x:cell.minX,y:0,width:size,height:20))
+        setNeedsDisplay(NSRect(x:0,y:cell.minY,width:24,height:size))
+    }
     private func index(at point:NSPoint)->Int? {
-        guard point.x>=28,point.y>=24,point.x<28+Double(columns)*pitch,point.y<24+Double(rows)*pitch else { return nil }
-        let index=Int((point.y-24)/pitch)*columns+Int((point.x-28)/pitch)
-        return rect(at:index).contains(point) ? index : nil
+        guard point.x>=26,point.y>=22,point.x<26+Double(columns)*pitch,point.y<22+Double(rows)*pitch else { return nil }
+        return Int((point.y-22)/pitch)*columns+Int((point.x-26)/pitch)
     }
     @discardableResult fileprivate func activate(_ index:Int)->Bool {
         guard enabledAt(index),let select=select else { return false }
         select(index/columns,index%columns);return true
     }
+    override func updateTrackingAreas() {
+        super.updateTrackingAreas()
+        guard tracking==nil else { return }
+        let area=NSTrackingArea(rect:.zero,options:[.inVisibleRect,.activeInKeyWindow,.mouseMoved,.mouseEnteredAndExited],owner:self,userInfo:nil)
+        tracking=area
+        addTrackingArea(area)
+        hovered=nil
+    }
+    override func mouseMoved(with event:NSEvent) {
+        hovered=enabled ? index(at:convert(event.locationInWindow,from:nil)) : nil
+    }
+    override func mouseExited(with event:NSEvent) { hovered=nil }
     override func mouseDown(with event:NSEvent) {
         pressed=enabled ? index(at:convert(event.locationInWindow,from:nil)) : nil
         if let pressed=pressed { keyboardFocus=pressed;window?.makeFirstResponder(self) }
@@ -99,35 +132,44 @@ struct WellGrid:NSViewRepresentable {
     override func draw(_ dirtyRect:NSRect) {
         guard rows*columns>0 else { return }
         let header:[NSAttributedString.Key:Any]=[.font:NSFont.monospacedDigitSystemFont(ofSize:11,weight:.regular),.foregroundColor:NSColor.secondaryLabelColor]
-        func label(_ text:String,_ rect:NSRect) {
-            guard dirtyRect.intersects(rect) else { return }
-            let s=text as NSString, extent=s.size(withAttributes:header)
-            s.draw(at:NSPoint(x:rect.midX-extent.width/2,y:rect.midY-extent.height/2),withAttributes:header)
+        let highlight:[NSAttributedString.Key:Any]=[.font:NSFont.monospacedDigitSystemFont(ofSize:11,weight:.bold),.foregroundColor:NSColor.labelColor]
+        let target=hovered ?? (window?.firstResponder===self ? keyboardFocus : nil) ?? start
+        func label(_ text:String,_ rect:NSRect,active:Bool) {
+            guard needsToDraw(rect) else { return }
+            let attributes=active ? highlight : header
+            if active {
+                accent.color.withAlphaComponent(0.15).setFill()
+                NSBezierPath(roundedRect:rect.insetBy(dx:0,dy:1),xRadius:6,yRadius:6).fill()
+            }
+            let string=text as NSString, extent=string.size(withAttributes:attributes)
+            string.draw(at:NSPoint(x:rect.midX-extent.width/2,y:rect.midY-extent.height/2),withAttributes:attributes)
         }
-        for c in 0..<columns { label(String(c+1),NSRect(x:28+Double(c)*pitch,y:0,width:size,height:20)) }
+        for columnIndex in 0..<columns {
+            label(String(columnIndex+1),NSRect(x:28+Double(columnIndex)*pitch,y:0,width:size,height:20),active:target.map { $0%columns }==columnIndex)
+        }
         let empty=NSBezierPath(),selected=NSBezierPath()
-        empty.lineWidth=0.65;selected.lineWidth=0.65
+        empty.lineWidth=1;selected.lineWidth=1
         let firstRow=max(0,min(rows,Int(floor((dirtyRect.minY-24)/pitch))))
         let endRow=max(firstRow,min(rows,Int(ceil((dirtyRect.maxY-24)/pitch))))
         let firstColumn=max(0,min(columns,Int(floor((dirtyRect.minX-28)/pitch))))
         let endColumn=max(firstColumn,min(columns,Int(ceil((dirtyRect.maxX-28)/pitch))))
         let origin=start
         for r in firstRow..<endRow {
-            label(WellAddress.rowLabel(r),NSRect(x:0,y:24+Double(r)*pitch,width:24,height:size))
+            label(WellAddress.rowLabel(r),NSRect(x:0,y:24+Double(r)*pitch,width:24,height:size),active:target.map { $0/columns }==r)
             for c in firstColumn..<endColumn {
                 let i=r*columns+c
-                if i != origin { (origin != nil && r>=row && c>=column ? selected : empty).appendOval(in:rect(at:i).insetBy(dx:0.35,dy:0.35)) }
+                if i != origin,needsToDraw(rect(at:i)) { (origin != nil && r>=row && c>=column ? selected : empty).appendOval(in:rect(at:i).insetBy(dx:1.5,dy:1.5)) }
             }
         }
-        NSColor.controlBackgroundColor.setFill();empty.fill()
-        NSColor.separatorColor.setStroke();empty.stroke()
-        let accent=NSColor.controlAccentColor
-        accent.withAlphaComponent(0.16).setFill();selected.fill()
-        accent.withAlphaComponent(0.4).setStroke();selected.stroke()
+        NSColor.white.setFill();empty.fill()
+        NSColor.black.withAlphaComponent(0.24).setStroke();empty.stroke()
+        let tint=accent.color
+        tint.withAlphaComponent(0.10).setFill();selected.fill()
+        tint.withAlphaComponent(0.58).setStroke();selected.stroke()
         if let origin=origin {
             let rect=rect(at:origin)
             if dirtyRect.intersects(rect) {
-                accent.setFill();NSBezierPath(ovalIn:rect).fill()
+                tint.setFill();NSBezierPath(ovalIn:rect.insetBy(dx:0.5,dy:0.5)).fill()
                 let mark=NSBezierPath();mark.lineWidth=max(1.4,size*0.07);mark.lineCapStyle = .round;mark.lineJoinStyle = .round
                 mark.move(to:NSPoint(x:rect.minX+size*0.31,y:rect.minY+size*0.51))
                 mark.line(to:NSPoint(x:rect.minX+size*0.45,y:rect.minY+size*0.65))
@@ -135,9 +177,15 @@ struct WellGrid:NSViewRepresentable {
                 NSColor.white.setStroke();mark.stroke()
             }
         }
+        if let hovered {
+            tint.setStroke()
+            let ring=NSBezierPath(ovalIn:rect(at:hovered).insetBy(dx:0.5,dy:0.5))
+            ring.lineWidth=2
+            ring.stroke()
+        }
         if enabled,window?.firstResponder===self,let index=keyboardFocus ?? origin {
-            let focus=NSBezierPath(ovalIn:rect(at:index).insetBy(dx:-1,dy:-1));focus.lineWidth=1.5
-            NSColor.keyboardFocusIndicatorColor.setStroke();focus.stroke()
+            let focus=NSBezierPath(ovalIn:rect(at:index));focus.lineWidth=1.5
+            NSColor.labelColor.setStroke();focus.stroke()
         }
     }
 }

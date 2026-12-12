@@ -33,33 +33,48 @@ struct NewProgramSheet: View {
 // The main inspector and the loop editor expose the same step parameters.
 struct StepFields: View {
     @Binding var raw:JSONObject
+    @Environment(\.studioAccent) private var accent
     @State private var editingPostMix=false
+    @State private var stackPairs=false
     let plates:[JSONObject]
     let liquids:[JSONObject]
     var range:Int=20
-    var motionContext:String="程序"
+    var manual=false
     var wellGridMaxWidth:CGFloat?=nil
+    var stepID:String?=nil
     var event:Int { raw.integer("event_type") }
+    static func plateSelection(raw:Binding<JSONObject>,plates:[JSONObject])->Binding<Int> {
+        Binding(get:{ raw.wrappedValue.integer("plate_number") },set:{ number in
+            guard let plate=plates.first(where:{ $0.plateID==number }) else { return }
+            var next=raw.wrappedValue
+            next["plate_number"]=number
+            let material=plate.object("Material")
+            raw.wrappedValue=WellAddress.set(next,row:next.integer("x_axis"),column:next.integer("y_axis"),rows:material.integer("HoleRow"),columns:material.integer("HoleColum"))
+        })
+    }
     var body: some View {
-        VStack(alignment:.leading,spacing:20) {
-            if [3,4,5,9].contains(event) {
-                section("体积",separated:false) {
-                    field(event == 9 ? "总吸液量" : event == 5 ? "混匀量" : "转移量","dose",unit:"µL")
-                    if event == 4 { field("额外补偿","compensate",unit:"µL") }
-                    if event == 5 {
-                        field("混匀次数","mix_times",unit:"次")
-                    }
+        VStack(alignment:.leading,spacing:14) {
+            if event == 5 {
+                pair {
+                    field("混匀量","dose",unit:"µL",compact:true)
+                } second:{
+                    field("混匀次数","mix_times",unit:"次",compact:true)
                 }
-            }
-            if [3,4,5].contains(event) {
-                section("吸排速度") {
-                    if event == 5 {
-                        speed("吸液速度档","mix_imb_speed")
-                        speed("排液速度档","mix_trap_speed")
-                    } else { speed(event == 3 ? "吸液速度档" : "排液速度档","speed") }
+                pair {
+                    speed("吸液速度档","mix_imb_speed")
+                } second:{
+                    speed("排液速度档","mix_trap_speed")
                 }
+            } else if event == 3 || event == 4 {
+                pair {
+                    field("转移量","dose",unit:"µL",compact:true)
+                } second:{
+                    speed(event == 3 ? "吸液速度档" : "排液速度档","speed")
+                }
+                if event == 4 { field("额外补偿","compensate",unit:"µL") }
             }
             if event == 9 {
+                field("总吸液量","dose",unit:"µL")
                 section("下降范围") {
                     field("起始 Z","start_z",unit:"mm",placeholder:"必填")
                     field("结束 Z","end_z",unit:"mm",placeholder:"必填")
@@ -76,23 +91,31 @@ struct StepFields: View {
                 }
             }
             if (1...5).contains(event) || event == 9 {
-                section("位置与孔位",separated:[3,4,5,9].contains(event)) {
-                    Picker("板位",selection:Binding(get:{ raw.integer("plate_number") },set:{ value in
-                        var next=raw;next["plate_number"]=value
-                        let material=plates.first { $0.integer("Number")==value }?.object("Material") ?? [:]
-                        raw=WellAddress.set(next,row:next.integer("x_axis"),column:next.integer("y_axis"),rows:material.integer("HoleRow"),columns:material.integer("HoleColum"))
-                    })) {
-                        ForEach(plates,id:\.plateID) { p in Text("T\(p.integer("Number")) · \(p.object("Material").text("Name"))").tag(p.integer("Number")) }
-                    }.frame(minHeight:28)
+                VStack(alignment:.leading,spacing:9) {
+                    if [3,4,5,9].contains(event) { Divider() }
+                    HStack(spacing:12) {
+                        Text("位置与孔位").font(StudioTypography.section).fixedSize()
+                        Spacer(minLength:0)
+                        if manual {
+                            PlateSelectionLabel(plates:plates,number:raw.integer("plate_number"))
+                        } else {
+                            Picker("板位",selection:Self.plateSelection(raw:$raw,plates:plates)) {
+                                ForEach(plates,id:\.plateID) { plate in Text("T\(plate.plateID) · \(plate.object("Material").text("Name"))").tag(plate.plateID) }
+                            }.labelsHidden().frame(maxWidth:240,minHeight:28).accessibilityLabel("板位")
+                        }
+                    }
                     StepPositionFields(raw:$raw,plates:plates)
                         .frame(maxWidth:wellGridMaxWidth ?? .infinity,alignment:.leading)
+                        .frame(maxWidth:.infinity,alignment:manual ? .center : .leading)
                     if event != 9 {
-                        field("自定 Z 高度","z_customized_pos",unit:"mm",placeholder:"台面").padding(.top,4)
                         let presets=plates.first { $0.integer("Number")==raw.integer("plate_number") }?.array("zMorePosBean") ?? []
-                        if !presets.isEmpty {
-                            Menu("选择 Z 高度预设") {
-                                Button("使用板位 Z") { raw["z_customized_pos"]="" }
-                                ForEach(Array(presets.enumerated()),id:\.offset) { i,p in Button(p.text("name","高度 \(i+1)")+" · "+p.text("pos")+" mm") { raw["z_customized_pos"]=p.text("pos") } }
+                        HStack(spacing:8) {
+                            field("自定 Z 高度","z_customized_pos",unit:"mm",placeholder:"台面")
+                            if !presets.isEmpty {
+                                Menu("预设") {
+                                    Button("使用板位 Z") { raw["z_customized_pos"]="" }
+                                    ForEach(Array(presets.enumerated()),id:\.offset) { i,p in Button(p.text("name","高度 \(i+1)")+" · "+p.text("pos")+" mm") { raw["z_customized_pos"]=p.text("pos") } }
+                                }.menuStyle(.borderlessButton).fixedSize().help("选择 Z 高度预设").accessibilityLabel("选择 Z 高度预设")
                             }
                         }
                     }
@@ -108,6 +131,10 @@ struct StepFields: View {
                 }
             }
             if [3,4,5].contains(event) { auxiliaryFields }
+            if [1,3,4,5].contains(event) {
+                Divider()
+                field("抬升高度","raise_height",unit:"mm")
+            }
             if [3,4,5,9].contains(event) {
                 DisclosureGroup("参数说明") {
                     VStack(alignment:.leading,spacing:10) {
@@ -118,6 +145,7 @@ struct StepFields: View {
                             Text("吹样前先上抬，到位后再等待。上抬和等待可分别设为 0，跳过对应动作。")
                         }
                         if [3,4,5].contains(event) {
+                            let motionContext=manual ? "手动" : "程序"
                             Text(event == 5 ? "混匀后吸液沿用吸液档；X/Y/Z 移动使用\(motionContext)通用速度。" : "此处调整液体吸排速度；X/Y/Z 移动使用\(motionContext)通用速度。")
                         }
                         if event == 9 {
@@ -125,18 +153,15 @@ struct StepFields: View {
                             Text("速度和加速度为设备编码值，独立于程序通用速度。范围1–255；1000 µL头吸液速度最低7（固件起速下限）。分段数1–1000，停留0–60000 ms。")
                         }
                     }.font(StudioTypography.caption).foregroundStyle(.secondary).padding(.top,8)
-                }.font(StudioTypography.caption).foregroundStyle(.secondary)
-            }
-            if [1,3,4,5].contains(event) {
-                section("抬升设置") {
-                    field("抬升高度","raise_height",unit:"mm")
-                }
+                }.font(StudioTypography.caption).foregroundStyle(.secondary).id(stepID)
             }
             if [3,4,5,9].contains(event) { liquidPicker }
         }.font(StudioTypography.body)
+            .onChange(of:stepID) { editingPostMix=false }
+            .onGeometryChange(for:Bool.self) { $0.size.width<346 } action:{ stackPairs=$0 }
     }
     private var auxiliaryFields:some View {
-        VStack(alignment:.leading,spacing:12) {
+        VStack(alignment:.leading,spacing:9) {
             Divider().padding(.bottom,2)
             HStack(spacing:12) {
                 Text("辅助功能").font(.system(size:13,weight:.semibold))
@@ -148,8 +173,10 @@ struct StepFields: View {
                     ForEach(availableAuxiliaryIDs,id:\.self) { id in
                         Button(auxiliaryNames[id] ?? "辅助功能") { addAuxiliary(id) }
                     }
-                } label:{ Label("添加辅助功能",systemImage:"plus") }
-                    .controlSize(.small).fixedSize().disabled(!canAddPostMix && availableAuxiliaryIDs.isEmpty)
+                } label:{ Label("添加辅助功能",systemImage:"plus").labelStyle(.iconOnly) }
+                    .menuStyle(.borderlessButton).fixedSize().foregroundStyle(accent.ink)
+                    .help("添加辅助功能").accessibilityLabel("添加辅助功能")
+                    .disabled(!canAddPostMix && availableAuxiliaryIDs.isEmpty)
             }
             if showsPostMix {
                 auxiliaryGroup("混匀后吸液",remove:removePostMix) {
@@ -221,11 +248,10 @@ struct StepFields: View {
         }.studioParameterRow()
     }
     private func auxiliaryDetails<Content:View>(@ViewBuilder content:()->Content)->some View {
-        Group {
-            Divider()
-            VStack(alignment:.leading,spacing:6,content:content)
-                .padding(.leading,16).padding(.trailing,32)
-        }
+        VStack(alignment:.leading,spacing:6,content:content)
+            .padding(.leading,14).padding(.trailing,32)
+            .overlay(alignment:.leading) { Capsule().fill(accent.fill.opacity(0.38)).frame(width:2) }
+            .padding(.leading,5)
     }
     private func auxiliaryDetail(_ title:String,label:String?=nil,text:Binding<String>,rule:NumericRule,unit:String)->some View {
         HStack(spacing:8) {
@@ -235,9 +261,9 @@ struct StepFields: View {
         }
     }
     private func auxiliaryValue(_ label:String,text:Binding<String>,rule:NumericRule,unit:String)->some View {
-        HStack(spacing:8) {
+        HStack(spacing:5) {
             ValidatedNumericField("0",text:text,rule:rule)
-                .multilineTextAlignment(.trailing).monospacedDigit().frame(width:96)
+                .multilineTextAlignment(.trailing).monospacedDigit().frame(width:82)
                 .accessibilityLabel(label)
             Text(unit).foregroundStyle(Color.primary.opacity(0.7)).frame(width:26,alignment:.leading)
         }
@@ -282,31 +308,38 @@ struct StepFields: View {
     }
     private func auxiliaryName(_ row:JSONObject)->String { auxiliaryNames[row.integer("id")] ?? row.text("auxiliary_functions","辅助功能") }
     @ViewBuilder private func section<Content:View>(_ title:String,separated:Bool=true,@ViewBuilder content:()->Content)->some View {
-        VStack(alignment:.leading,spacing:12) {
-            if separated { Divider().padding(.bottom,2) }
+        VStack(alignment:.leading,spacing:8) {
+            if separated { Divider() }
             Text(title).font(.system(size:13,weight:.semibold)).foregroundStyle(.primary)
             VStack(alignment:.leading,spacing:10) { content() }
         }.frame(maxWidth:.infinity,alignment:.leading)
     }
-    func field(_ label:String,_ key:String,unit:String="",placeholder:String="0") -> some View {
-        HStack(spacing:8) {
+    private func pair<First:View,Second:View>(@ViewBuilder first:()->First,@ViewBuilder second:()->Second)->some View {
+        let layout=stackPairs ? AnyLayout(VStackLayout(spacing:10)) : AnyLayout(HStackLayout(spacing:20))
+        return layout {
+            first().frame(maxWidth:.infinity)
+            second().frame(maxWidth:.infinity)
+        }
+    }
+    func field(_ label:String,_ key:String,unit:String="",placeholder:String="0",compact:Bool=false) -> some View {
+        HStack(spacing:5) {
             Text(label).foregroundStyle(.primary).fixedSize(horizontal:false,vertical:true)
-            Spacer(minLength:8)
+            Spacer(minLength:0)
             ValidatedNumericField(placeholder,text:Binding(get:{ raw.text(key) },set:{ value in
                 var next=raw;next[key]=value
                 if key == "x_axis" || key == "y_axis" { next["hole_id_list"]=[] }
                 raw=next
-            }),rule:fieldRule(key)).multilineTextAlignment(.trailing).monospacedDigit().frame(width:96).accessibilityLabel(label)
-            Text(unit).foregroundStyle(.secondary).frame(width:26,alignment:.leading)
-        }.studioParameterRow()
+            }),rule:fieldRule(key)).multilineTextAlignment(.trailing).monospacedDigit().frame(width:compact ? 74 : 96).accessibilityLabel(label)
+            if !unit.isEmpty { Text(unit).font(StudioTypography.metadata).foregroundStyle(.secondary).frame(width:22,alignment:.leading) }
+        }.frame(minHeight:30)
     }
     func speed(_ label:String,_ key:String) -> some View {
         HStack(spacing:8) {
             Text(label)
-            Spacer(minLength:8)
+            Spacer(minLength:0)
             Picker(label,selection:Binding(get:{ raw.integer(key,3) },set:{ raw[key]=$0 })) { ForEach(1...10,id:\.self) { Text("\($0)").tag($0) } }
-                .labelsHidden().frame(width:130).accessibilityLabel(label)
-        }.studioParameterRow()
+                .labelsHidden().frame(width:82).accessibilityLabel(label)
+        }.frame(minHeight:30)
     }
     private func fieldRule(_ key:String)->NumericRule {
         if key=="dose" { return .decimal(min:Double.leastNonzeroMagnitude,max:Double(range)) }

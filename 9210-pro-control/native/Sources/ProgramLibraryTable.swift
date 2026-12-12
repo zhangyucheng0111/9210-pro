@@ -19,6 +19,7 @@ struct ProgramLibraryTable:NSViewRepresentable {
         var folderID:String?
     }
     let model:AppModel
+    @Environment(\.studioAccent) private var accent
     let rows:[Row]
     let searching:Bool
     @Binding var sidebarSelection:Selection
@@ -29,8 +30,10 @@ struct ProgramLibraryTable:NSViewRepresentable {
     func makeCoordinator()->Coordinator { Coordinator(self) }
     func makeNSView(context:Context)->NSScrollView {
         let table=LibraryTableView()
-        table.style = .sourceList
-        table.rowHeight=32
+        table.style = .fullWidth
+        table.selectionHighlightStyle = .regular
+        table.accent=accent
+        table.rowHeight=38
         table.intercellSpacing=NSSize(width:0,height:0)
         table.headerView=nil
         table.allowsMultipleSelection=true;table.allowsEmptySelection=true
@@ -57,7 +60,10 @@ struct ProgramLibraryTable:NSViewRepresentable {
         return scroll
     }
     func updateNSView(_ scroll:NSScrollView,context:Context) {
-        if let table=scroll.documentView as? NSTableView { context.coordinator.refresh(table,owner:self) }
+        if let table=scroll.documentView as? LibraryTableView {
+            table.accent=accent
+            context.coordinator.refresh(table,owner:self)
+        }
     }
     static func dismantleNSView(_ scroll:NSScrollView,coordinator:Coordinator) {
         if let table=scroll.documentView as? LibraryTableView {
@@ -76,18 +82,31 @@ struct ProgramLibraryTable:NSViewRepresentable {
         init(_ owner:ProgramLibraryTable) { self.owner=owner }
 
         func refresh(_ table:NSTableView,owner:ProgramLibraryTable) {
+            let wasSearching=self.owner.searching
             self.owner=owner
             let active=owner.model.selection,workspace=owner.model.workspaceIdentity
             let activeChanged=leadID != active || identity != workspace
-            guard rows != owner.rows || activeChanged else { return }
-            let selection=activeChanged ? Selection(programIDs:active.map { [$0] } ?? []) : selection(for:table.selectedRowIndexes)
+            let rowsChanged=rows != owner.rows
+            let restoreActive=activeChanged || (wasSearching && table.selectedRowIndexes.isEmpty && !owner.searching)
+            guard rowsChanged || restoreActive else { return }
+            let selection=restoreActive ? Selection(programIDs:active.map { [$0] } ?? []) : selection(for:table.selectedRowIndexes)
             syncing=true;defer { syncing=false }
             identity=workspace;leadID=active
-            if rows != owner.rows { rows=owner.rows;rowsRevision+=1;table.reloadData() }
+            if rowsChanged {
+                let previous=rows
+                rows=owner.rows;rowsRevision+=1
+                if previous.count==rows.count && zip(previous,rows).allSatisfy({ $0.id==$1.id }) {
+                    let changed=IndexSet(rows.indices.filter { previous[$0] != rows[$0] })
+                    table.reloadData(forRowIndexes:changed,columnIndexes:IndexSet(integer:0))
+                } else {
+                    table.reloadData()
+                }
+            }
             let indexes:IndexSet
             if let folder=selection.folderID { indexes=IndexSet(rows.indices.filter { rows[$0].folderID==folder }) }
             else { indexes=IndexSet(rows.indices.filter { rows[$0].programID.map(selection.programIDs.contains) ?? false }) }
             if table.selectedRowIndexes != indexes { table.selectRowIndexes(indexes,byExtendingSelection:false) }
+            if restoreActive,let selected=indexes.first { table.scrollRowToVisible(selected) }
             // SwiftUI owns the menu. Publish native selection after its update pass.
             DispatchQueue.main.async { [weak self,weak table] in
                 guard let self=self,let table=table else { return }
@@ -102,6 +121,9 @@ struct ProgramLibraryTable:NSViewRepresentable {
             if owner.sidebarSelection != selection { owner.sidebarSelection=selection }
         }
         func numberOfRows(in tableView:NSTableView)->Int { rows.count }
+        func tableView(_ tableView:NSTableView,rowViewForRow row:Int)->NSTableRowView? {
+            (tableView as? StudioTableView)?.themedRow(sidebar:true)
+        }
         func tableView(_ tableView:NSTableView,viewFor column:NSTableColumn?,row:Int)->NSView? {
             guard rows.indices.contains(row),let id=column?.identifier else { return nil }
             let cell=(tableView.makeView(withIdentifier:id,owner:self) as? ProgramLibraryCell) ?? ProgramLibraryCell(identifier:id)
@@ -221,12 +243,12 @@ private struct LibraryDrag {
     var toggleFolder:(()->Void)?=nil
 }
 
-@MainActor private final class LibraryTableView:NSTableView {
+@MainActor private final class LibraryTableView:StudioTableView {
     var rowMenu:((Int)->NSMenu?)?
     var canSelect:(()->Bool)?
     var beginDrag:((Int,IndexSet)->LibraryDrag?)?
     private let marker=LibraryDropMarker()
-    private var tracking:(origin:NSPoint,drag:LibraryDrag,moved:Bool,doubleClick:Bool)?
+    private var tracking:(origin:NSPoint,drag:LibraryDrag,moved:Bool,singleClick:Bool)?
     override func mouseDown(with event:NSEvent) {
         let index=row(at:convert(event.locationInWindow,from:nil))
         let modifiers=event.modifierFlags.intersection([.command,.shift,.control,.option])
@@ -238,7 +260,7 @@ private struct LibraryDrag {
         // mouse drags are tracked locally, including drops in the scroll view's blank area.
         window?.makeFirstResponder(self)
         if !selectedRowIndexes.contains(index) { selectRowIndexes(indexes,byExtendingSelection:false) }
-        tracking=(event.locationInWindow,drag,false,event.clickCount==2)
+        tracking=(event.locationInWindow,drag,false,event.clickCount==1)
     }
     override func mouseDragged(with event:NSEvent) {
         guard var state=tracking else { super.mouseDragged(with:event);return }
@@ -255,10 +277,10 @@ private struct LibraryDrag {
         if state.moved || hypot(point.x-state.origin.x,point.y-state.origin.y)>=4 {
             target(event,state.drag)?.perform()
         } else if let toggle=state.drag.toggleFolder {
-            if state.doubleClick { toggle() }
+            if state.singleClick { toggle() }
         } else {
             let index=row(at:convert(state.origin,from:nil))
-            if index>=0 { selectRowIndexes(IndexSet(integer:index),byExtendingSelection:false) }
+            if index>=0,selectedRowIndexes != IndexSet(integer:index) { selectRowIndexes(IndexSet(integer:index),byExtendingSelection:false) }
         }
     }
     override func cancelOperation(_ sender:Any?) {
@@ -277,6 +299,7 @@ private struct LibraryDrag {
         let lineY=drop.index<numberOfRows ? rect(ofRow:drop.index).minY : rect(ofRow:numberOfRows-1).maxY
         let x=visibleRect.minX+10,width=max(1,visibleRect.width-20)
         let rect=drop.into ? NSRect(x:x,y:lineY+2,width:width,height:rect(ofRow:drop.index).height-4) : NSRect(x:x,y:lineY-1,width:width,height:2)
+        if marker.superview != nil,marker.into==drop.into,marker.frame==rect { return }
         marker.into=drop.into;marker.frame=rect;marker.needsDisplay=true
         if marker.superview==nil { addSubview(marker,positioned:.above,relativeTo:nil) }
     }
@@ -287,7 +310,7 @@ private struct LibraryDrag {
     var into=false
     override func hitTest(_ point:NSPoint)->NSView? { nil }
     override func draw(_ dirtyRect:NSRect) {
-        let color=NSColor.controlAccentColor
+        let color=(superview as? StudioTableView)?.accent.color ?? .labelColor
         if into {
             let shape=NSBezierPath(roundedRect:bounds.insetBy(dx:1,dy:1),xRadius:5,yRadius:5)
             color.withAlphaComponent(0.14).setFill();shape.fill();color.setStroke();shape.lineWidth=2;shape.stroke()
@@ -300,79 +323,72 @@ private struct LibraryDrag {
     private let range=NSTextField(labelWithString:"")
     private let disclosure=NSButton(image:NSImage(),target:nil,action:nil)
     private let folder=NSImageView()
+    private var iconLeading:NSLayoutConstraint!
     private var onToggle:(()->Void)?
     private let separator=NSBox()
-    private let childGuide=ProgramLibraryChildGuide()
     private var leading:NSLayoutConstraint!
     private var programTrailing:NSLayoutConstraint!
     private var folderTrailing:NSLayoutConstraint!
     init(identifier:NSUserInterfaceItemIdentifier) {
         super.init(frame:.zero);self.identifier=identifier
-        name.font = .systemFont(ofSize:15,weight:.semibold)
-        name.lineBreakMode = .byTruncatingTail
+        name.lineBreakMode = .byTruncatingMiddle
         name.setContentCompressionResistancePriority(.defaultLow,for:.horizontal)
-        range.font = .monospacedDigitSystemFont(ofSize:12,weight:.medium)
-        range.textColor = .secondaryLabelColor;range.alignment = .right
+        range.font = .monospacedDigitSystemFont(ofSize:11,weight:.regular)
+        range.alignment = .right
+        range.setContentCompressionResistancePriority(.required,for:.horizontal)
         disclosure.isBordered=false;disclosure.target=self;disclosure.action=#selector(toggle)
         disclosure.contentTintColor = .secondaryLabelColor
-        folder.image=NSImage(systemSymbolName:"folder.fill",accessibilityDescription:nil)
-        folder.contentTintColor = .controlAccentColor;folder.setAccessibilityElement(false)
+        folder.contentTintColor = .secondaryLabelColor;folder.setAccessibilityElement(false)
         separator.boxType = .separator;separator.setAccessibilityElement(false)
-        childGuide.setAccessibilityElement(false)
-        for view in [childGuide,separator,name,range,disclosure,folder] { view.translatesAutoresizingMaskIntoConstraints=false;addSubview(view) }
+        for view in [separator,name,range,disclosure,folder] { view.translatesAutoresizingMaskIntoConstraints=false;addSubview(view) }
         leading=name.leadingAnchor.constraint(equalTo:leadingAnchor,constant:6)
+        iconLeading=folder.leadingAnchor.constraint(equalTo:leadingAnchor,constant:21)
         programTrailing=name.trailingAnchor.constraint(lessThanOrEqualTo:range.leadingAnchor,constant:-7)
-        folderTrailing=name.trailingAnchor.constraint(lessThanOrEqualTo:trailingAnchor,constant:-6)
+        folderTrailing=name.trailingAnchor.constraint(lessThanOrEqualTo:trailingAnchor,constant:-18)
         NSLayoutConstraint.activate([
-            childGuide.leadingAnchor.constraint(equalTo:leadingAnchor,constant:21),childGuide.widthAnchor.constraint(equalToConstant:1),
-            childGuide.topAnchor.constraint(equalTo:topAnchor),childGuide.bottomAnchor.constraint(equalTo:bottomAnchor),
-            separator.leadingAnchor.constraint(equalTo:leadingAnchor,constant:6),separator.trailingAnchor.constraint(equalTo:trailingAnchor,constant:-6),separator.topAnchor.constraint(equalTo:topAnchor),separator.heightAnchor.constraint(equalToConstant:1),
+            separator.leadingAnchor.constraint(equalTo:leadingAnchor,constant:18),separator.trailingAnchor.constraint(equalTo:trailingAnchor,constant:-18),separator.topAnchor.constraint(equalTo:topAnchor),separator.heightAnchor.constraint(equalToConstant:1),
             leading,programTrailing,name.centerYAnchor.constraint(equalTo:centerYAnchor),
-            range.trailingAnchor.constraint(equalTo:trailingAnchor,constant:-6),range.widthAnchor.constraint(equalToConstant:63),range.centerYAnchor.constraint(equalTo:centerYAnchor),
-            disclosure.leadingAnchor.constraint(equalTo:leadingAnchor,constant:4),disclosure.widthAnchor.constraint(equalToConstant:14),disclosure.heightAnchor.constraint(equalToConstant:20),disclosure.centerYAnchor.constraint(equalTo:centerYAnchor),
-            folder.leadingAnchor.constraint(equalTo:disclosure.trailingAnchor,constant:3),folder.widthAnchor.constraint(equalToConstant:15),folder.heightAnchor.constraint(equalToConstant:16),folder.centerYAnchor.constraint(equalTo:centerYAnchor)
+            range.trailingAnchor.constraint(equalTo:trailingAnchor,constant:-19),range.centerYAnchor.constraint(equalTo:centerYAnchor),
+            disclosure.leadingAnchor.constraint(equalTo:leadingAnchor,constant:13),disclosure.widthAnchor.constraint(equalToConstant:16),disclosure.heightAnchor.constraint(equalToConstant:26),disclosure.centerYAnchor.constraint(equalTo:centerYAnchor),
+            iconLeading,folder.widthAnchor.constraint(equalToConstant:15),folder.heightAnchor.constraint(equalToConstant:16),folder.centerYAnchor.constraint(equalTo:centerYAnchor)
         ])
         textField=name
     }
     required init?(coder:NSCoder) { nil }
     override var backgroundStyle:NSView.BackgroundStyle {
-        didSet { updateFolderControlColors() }
+        didSet { updateColors() }
     }
-    private func updateFolderControlColors() {
-        let emphasized=backgroundStyle == .emphasized
-        folder.contentTintColor = emphasized ? .alternateSelectedControlTextColor : .controlAccentColor
-        disclosure.contentTintColor = emphasized ? .alternateSelectedControlTextColor : .secondaryLabelColor
+    private func updateColors() {
+        let selected=backgroundStyle == .emphasized
+        name.textColor=selected ? .white : folder.isHidden ? .secondaryLabelColor : .labelColor
+        range.textColor=selected ? .white.withAlphaComponent(0.9) : .secondaryLabelColor
+        folder.contentTintColor=selected ? .white : .secondaryLabelColor
+        disclosure.contentTintColor=folder.contentTintColor
     }
     func configure(_ row:ProgramLibraryTable.Row,onToggle:@escaping ()->Void) {
         name.stringValue=row.name;toolTip=row.name;separator.isHidden = !row.showSeparator
-        name.textColor = row.kind == .emptyRoot ? .secondaryLabelColor : .labelColor
-        name.font = .systemFont(ofSize:15,weight:.semibold)
-        childGuide.isHidden=true
+        name.font = .systemFont(ofSize:13,weight:.regular)
         switch row.kind {
         case .program(let volume,let indented):
             folderTrailing.isActive=false;programTrailing.isActive=true
-            childGuide.isHidden = !indented
-            leading.constant=indented ? 30 : 6;range.stringValue="\(volume.formatted()) µL"
-            range.isHidden=false;folder.isHidden=true;disclosure.isHidden=true;self.onToggle=nil
+            iconLeading.constant=indented ? 39 : 17
+            folder.image=NSImage(systemSymbolName:"doc",accessibilityDescription:nil)
+            leading.constant=iconLeading.constant+21;range.stringValue="\(volume) µL"
+            range.isHidden=false;folder.isHidden=false;disclosure.isHidden=true;self.onToggle=nil
         case .emptyRoot:
-            programTrailing.isActive=false;folderTrailing.isActive=true;leading.constant=6
+            programTrailing.isActive=false;folderTrailing.isActive=true;leading.constant=18
             range.isHidden=true;folder.isHidden=true;disclosure.isHidden=true;self.onToggle=nil
         case .folder(let expanded):
-            name.font = .systemFont(ofSize:14,weight:.semibold)
+            iconLeading.constant=32
+            folder.image=NSImage(systemSymbolName:"folder.fill",accessibilityDescription:nil)
+            name.font = .systemFont(ofSize:13,weight:.semibold)
             programTrailing.isActive=false;folderTrailing.isActive=true
-            leading.constant=42
+            leading.constant=54
             range.isHidden=true;folder.isHidden=false;disclosure.isHidden=false;self.onToggle=onToggle
             disclosure.image=NSImage(systemSymbolName:expanded ? "chevron.down" : "chevron.right",accessibilityDescription:nil)?.withSymbolConfiguration(.init(pointSize:9,weight:.semibold))
             disclosure.setAccessibilityLabel("\(expanded ? "折叠" : "展开")文件夹 \(row.name)")
         }
+        updateColors()
     }
     @objc private func toggle() { onToggle?() }
-}
-
-@MainActor private final class ProgramLibraryChildGuide:NSView {
-    override func hitTest(_ point:NSPoint)->NSView? { nil }
-    override func draw(_ dirtyRect:NSRect) {
-        NSColor.labelColor.withAlphaComponent(0.15).setFill()
-        bounds.fill()
-    }
 }

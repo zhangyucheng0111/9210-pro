@@ -4,13 +4,22 @@ import AppKit
 /// AppKit owns table selection and local drag events; the program remains in AppModel.
 struct StepTableView:NSViewRepresentable {
     @ObservedObject var model:AppModel
+    let selection:Set<String>
+    @Environment(\.studioAccent) private var accent
     func makeCoordinator()->Coordinator { Coordinator(model:model) }
     func makeNSView(context:Context)->NSScrollView {
         let table=StepDragTableView()
         table.style = .inset
+        table.accent=accent
         table.rowHeight=42
         table.intercellSpacing=NSSize(width:8,height:0)
-        table.usesAlternatingRowBackgroundColors=true
+        table.backgroundColor = .white
+        let corner=NSView()
+        corner.wantsLayer=true
+        corner.layer?.backgroundColor=NSColor.white.cgColor
+        table.cornerView=corner
+        table.gridStyleMask = .solidHorizontalGridLineMask
+        table.gridColor = .black.withAlphaComponent(0.065)
         table.allowsMultipleSelection=true
         table.allowsEmptySelection=true
         table.allowsColumnSelection=false
@@ -18,11 +27,11 @@ struct StepTableView:NSViewRepresentable {
         table.columnAutoresizingStyle = .lastColumnOnlyAutoresizingStyle
         table.selectionHighlightStyle = .regular
         table.setAccessibilityLabel("程序步骤")
-        for definition in [("order","顺序",32.0,32.0,32.0),("action","动作与位置",148.0,116.0,240.0),("dose","体积",80.0,70.0,120.0),("supplement","补充参数",260.0,40.0,10000.0)] {
+        for definition in [("order","序号",40.0,40.0,40.0),("action","动作",104.0,80.0,220.0),("position","位置 / 详情",92.0,70.0,240.0),("dose","体积",76.0,64.0,120.0),("supplement","补充",200.0,44.0,10000.0)] {
             let column=NSTableColumn(identifier:NSUserInterfaceItemIdentifier(definition.0))
             column.title=definition.1;column.width=definition.2;column.minWidth=definition.3;column.maxWidth=definition.4
             column.resizingMask=definition.0=="order" ? [] : definition.0=="supplement" ? [.userResizingMask,.autoresizingMask] : [.userResizingMask]
-            if definition.0=="dose" || definition.0=="order" { column.headerCell.alignment = .right }
+            if definition.0=="dose" || definition.0=="order" { column.headerCell.alignment = .center }
             table.addTableColumn(column)
         }
         table.delegate=context.coordinator;table.dataSource=context.coordinator
@@ -40,12 +49,13 @@ struct StepTableView:NSViewRepresentable {
         let scroll=NSScrollView()
         scroll.documentView=table;scroll.hasVerticalScroller=true;scroll.hasHorizontalScroller=true
         scroll.autohidesScrollers=true;scroll.borderType = .noBorder;scroll.drawsBackground=false
-        context.coordinator.refresh(table,model:model)
+        context.coordinator.refresh(table,model:model,selection:selection)
         return scroll
     }
     func updateNSView(_ scroll:NSScrollView,context:Context) {
-        guard let table=scroll.documentView as? NSTableView else { return }
-        context.coordinator.refresh(table,model:model)
+        guard let table=scroll.documentView as? StepDragTableView else { return }
+        table.accent=accent
+        context.coordinator.refresh(table,model:model,selection:selection)
     }
     static func dismantleNSView(_ scroll:NSScrollView,coordinator:Coordinator) {
         if let table=scroll.documentView as? StepDragTableView {
@@ -54,37 +64,49 @@ struct StepTableView:NSViewRepresentable {
         }
     }
     @MainActor final class Coordinator:NSObject,NSTableViewDelegate,NSTableViewDataSource {
-        private struct Row:Equatable {
+        private struct Row {
             let id:String,number:String,name:String,detail:String,dose:String,supplement:String,symbol:String
+            let revision:UUID
+            init(_ step:Step,at index:Int) {
+                id=step.id;revision=step.displayRevision
+                number=String(format:"%02d",index+1)
+                name=step.name;detail=step.detail;dose=step.displayDose
+                supplement=StepSupplement.text(event:step.event,raw:step.raw)
+                symbol=StudioActionSymbol.name(for:step.event)
+            }
         }
         private var rows:[Row]=[]
         private var revision:UUID?
         private var activeID:String?
         private var selectedIDs:Set<String>?
         private var leadID:String?
-        private static let symbols=[1:"arrow.down.to.line",2:"arrow.up.from.line",3:"arrow.up",4:"arrow.down",5:"arrow.up.arrow.down",6:"waveform",7:"clock",8:"repeat",9:"arrow.down.right"]
         private func isActive(_ rowID:String,_ active:String?)->Bool { active==rowID || active?.hasPrefix(rowID+"-")==true }
         private var syncingSelection=false
         private var programID:String?
         var model:AppModel
         init(model:AppModel) { self.model=model }
-        func refresh(_ table:NSTableView,model:AppModel) {
+        func refresh(_ table:NSTableView,model:AppModel,selection:Set<String>) {
             self.model=model
             let program=model.program, active=model.isRunning ? model.activeCompiled?.step.id : nil
             let contentChanged=revision != program?.stepsRevision || programID != program?.id
-            let selectionChanged=selectedIDs != model.selectedSteps || leadID != model.selectedStep
+            let selectionChanged=selectedIDs != selection || leadID != model.selectedStep
             guard contentChanged || active != activeID || selectionChanged else { return }
             syncingSelection=true
             defer { syncingSelection=false }
             let previousActive=activeID;activeID=active
             var fullReload=false, changed=IndexSet()
             if contentChanged {
-                let next=(program?.steps ?? []).enumerated().map { index,step in
-                    Row(id:step.id,number:String(index+1),name:step.name,detail:step.detail,dose:step.displayDose,supplement:StepSupplement.text(event:step.event,raw:step.raw),symbol:Self.symbols[step.event] ?? "circle")
+                let steps=program?.steps ?? []
+                fullReload=programID != program?.id || rows.count != steps.count || !zip(rows,steps).allSatisfy { $0.id==$1.id }
+                if fullReload {
+                    rows=steps.enumerated().map { Row($0.element,at:$0.offset) }
+                } else {
+                    for index in steps.indices where steps[index].displayRevision != rows[index].revision {
+                        rows[index]=Row(steps[index],at:index)
+                        changed.insert(index)
+                    }
                 }
-                fullReload=programID != program?.id || rows.count != next.count || !zip(rows,next).allSatisfy { $0.id==$1.id }
-                if !fullReload { changed=IndexSet(next.indices.filter { rows[$0] != next[$0] }) }
-                rows=next;programID=program?.id;revision=program?.stepsRevision
+                programID=program?.id;revision=program?.stepsRevision
             }
             if fullReload { table.reloadData() }
             else {
@@ -95,12 +117,16 @@ struct StepTableView:NSViewRepresentable {
             }
             if contentChanged || selectionChanged {
                 let ids=model.chosenStepIDs
-                let selected=IndexSet(rows.indices.filter { ids.contains(rows[$0].id) })
+                let indices=model.stepIndices
+                let selected=IndexSet(ids.compactMap { indices[$0] })
                 if table.selectedRowIndexes != selected { table.selectRowIndexes(selected,byExtendingSelection:false) }
-                selectedIDs=model.selectedSteps;leadID=model.selectedStep
+                selectedIDs=selection;leadID=model.selectedStep
             }
         }
         func numberOfRows(in tableView:NSTableView)->Int { rows.count }
+        func tableView(_ tableView:NSTableView,rowViewForRow row:Int)->NSTableRowView? {
+            (tableView as? StudioTableView)?.themedRow()
+        }
         func tableView(_ tableView:NSTableView,viewFor tableColumn:NSTableColumn?,row:Int)->NSView? {
             guard rows.indices.contains(row),let column=tableColumn else { return nil }
             let value=rows[row]
@@ -111,8 +137,9 @@ struct StepTableView:NSViewRepresentable {
             }
             let cell=(tableView.makeView(withIdentifier:column.identifier,owner:self) as? StepTextCell) ?? StepTextCell(identifier:column.identifier)
             switch column.identifier.rawValue {
-            case "order":cell.configure(value.number,font:.monospacedDigitSystemFont(ofSize:12,weight:.regular),secondary:true,alignment:.right)
-            case "dose":cell.configure(value.dose,font:.monospacedDigitSystemFont(ofSize:13,weight:.semibold),secondary:false,alignment:.right)
+            case "order":cell.configure(value.number,font:.monospacedDigitSystemFont(ofSize:12,weight:.regular),secondary:true,alignment:.center)
+            case "position":cell.configure(value.detail,font:.monospacedDigitSystemFont(ofSize:13,weight:.regular),secondary:false,alignment:.left)
+            case "dose":cell.configure(value.dose,font:.monospacedDigitSystemFont(ofSize:13,weight:.semibold),secondary:false,alignment:.center)
             default:cell.configure(value.supplement,font:.monospacedDigitSystemFont(ofSize:12,weight:.regular),secondary:true,alignment:.left)
             }
             return cell
@@ -152,27 +179,27 @@ struct StepTableView:NSViewRepresentable {
                 }
                 let originals=entries.map { Step(id:$0.text("id"),raw:$0.object("raw"),sourceIndex:$0.integer("sourceIndex",-1)) }
                 model.pasteSteps(originals)
-                refresh(table,model:model)
+                refresh(table,model:model,selection:model.selectedSteps)
                 if let first=table.selectedRowIndexes.first { table.scrollRowToVisible(first) }
             } catch { model.error="粘贴步骤失败：\(error.localizedDescription)" }
         }
         func reorderCommit(for indexes:IndexSet,table:NSTableView)->((Int)->Void)? {
-            guard !model.programEditingLocked,let program=model.program,program.id==programID else { return nil }
-            let orderedIDs=program.steps.map(\.id)
-            guard indexes.allSatisfy({ orderedIDs.indices.contains($0) }),!indexes.isEmpty else { return nil }
-            let movingIDs=Set(indexes.map { orderedIDs[$0] }),sourceProgramID=program.id
+            guard !model.programEditingLocked,let program=model.program,program.id==programID,
+                  program.stepsRevision==revision,let last=indexes.last,last<rows.count else { return nil }
+            let sourceProgramID=program.id,sourceRevision=program.stepsRevision
             return { [weak self,weak table] boundary in
                 guard let self=self,let table=table,!self.model.programEditingLocked,
-                      self.model.program?.id==sourceProgramID,self.model.program?.steps.map(\.id)==orderedIDs else { return }
+                      let current=self.model.program,current.id==sourceProgramID,current.stepsRevision==sourceRevision else { return }
+                let movingIDs=Set(indexes.map { current.steps[$0].id })
                 self.model.reorderSteps(ids:movingIDs,to:boundary)
-                self.refresh(table,model:self.model)
+                self.refresh(table,model:self.model,selection:self.model.selectedSteps)
             }
         }
     }
 }
 
 /// Local tracking keeps reordering inside this table instead of exporting a system drag session.
-@MainActor private final class StepDragTableView:NSTableView {
+@MainActor private final class StepDragTableView:StudioTableView {
     static let clipboardType=NSPasteboard.PasteboardType("local.lab.pipetter9210.program-steps")
     var canReorder:(()->Bool)?
     var beginReorder:((IndexSet)->((Int)->Void)?)?
@@ -180,6 +207,7 @@ struct StepTableView:NSViewRepresentable {
     var copySteps:(()->Void)?
     var pasteSteps:(()->Void)?
     private var insertionBoundary:Int?
+    private var tracking:(origin:NSPoint,source:Int,commit:(Int)->Void,dragging:Bool)?
 
     // The Edit menu resolves these selectors through the native responder chain.
     // Text fields keep the standard text actions when they have focus.
@@ -205,6 +233,7 @@ struct StepTableView:NSViewRepresentable {
         setDropRow(boundary ?? -1,dropOperation:boundary == nil ? .on : .above)
     }
     override func mouseDown(with event:NSEvent) {
+        endTracking()
         let modifiers=event.modifierFlags.intersection([.command,.shift,.control,.option])
         guard modifiers.isEmpty,let window=window else { super.mouseDown(with:event);return }
         let source=row(at:convert(event.locationInWindow,from:nil))
@@ -219,46 +248,58 @@ struct StepTableView:NSViewRepresentable {
             doubleClickRow?(source)
             return
         }
-        let wasSelected=selectedRowIndexes.contains(source)
-        if !wasSelected { selectRowIndexes(IndexSet(integer:source),byExtendingSelection:false) }
+        if !selectedRowIndexes.contains(source) { selectRowIndexes(IndexSet(integer:source),byExtendingSelection:false) }
         guard let commit=beginReorder?(selectedRowIndexes) else { return }
-        let origin=event.locationInWindow
-        var dragging=false
-        defer { showInsertion(nil) }
-        while let next=window.nextEvent(matching:[.leftMouseDragged,.leftMouseUp,.keyDown]) {
-            if next.type == .keyDown {
-                if next.keyCode==53 { return }
-                continue
-            }
-            let displacement=next.locationInWindow
-            if hypot(displacement.x-origin.x,displacement.y-origin.y)>=4 { dragging=true }
-            if dragging {
-                _=autoscroll(with:next)
-                let point=convert(next.locationInWindow,from:nil)
-                let inside:Bool
-                if let clip=enclosingScrollView?.contentView { inside=clip.bounds.contains(clip.convert(next.locationInWindow,from:nil)) }
-                else { inside=visibleRect.contains(point) }
-                if inside {
-                    let target=row(at:point)
-                    let boundary:Int
-                    if target>=0 { boundary=target+(point.y>=rect(ofRow:target).midY ? 1 : 0) }
-                    else { boundary=point.y<rect(ofRow:0).minY ? 0 : numberOfRows }
-                    showInsertion(min(max(boundary,0),numberOfRows))
-                } else { showInsertion(nil) }
-            }
-            if next.type == .leftMouseUp {
-                if dragging { if let boundary=insertionBoundary { commit(boundary) } }
-                else if wasSelected { selectRowIndexes(IndexSet(integer:source),byExtendingSelection:false) }
-                return
-            }
+        tracking=(event.locationInWindow,source,commit,false)
+    }
+    override func mouseDragged(with event:NSEvent) {
+        guard let state=tracking else { super.mouseDragged(with:event);return }
+        guard canReorder?()==true else { endTracking();return }
+        let location=event.locationInWindow
+        guard state.dragging || hypot(location.x-state.origin.x,location.y-state.origin.y)>=4 else { return }
+        tracking?.dragging=true
+        _=autoscroll(with:event)
+        showInsertion(boundary(for:event))
+    }
+    private func boundary(for event:NSEvent)->Int? {
+        guard numberOfRows>0,let clip=enclosingScrollView?.contentView,
+              clip.bounds.contains(clip.convert(event.locationInWindow,from:nil)) else { return nil }
+        let point=convert(event.locationInWindow,from:nil)
+        let target=row(at:point)
+        if target<0 { return point.y<rect(ofRow:0).minY ? 0 : numberOfRows }
+        return target+(point.y>=rect(ofRow:target).midY ? 1 : 0)
+    }
+    override func mouseUp(with event:NSEvent) {
+        guard let state=tracking else { super.mouseUp(with:event);return }
+        endTracking()
+        guard canReorder?()==true else { return }
+        if state.dragging {
+            if let destination=boundary(for:event) { state.commit(destination) }
+        } else if selectedRowIndexes.count>1,selectedRowIndexes.contains(state.source) {
+            selectRowIndexes(IndexSet(integer:state.source),byExtendingSelection:false)
         }
+    }
+    private func endTracking() {
+        tracking=nil
+        showInsertion(nil)
+    }
+    override func cancelOperation(_ sender:Any?) {
+        if tracking != nil { endTracking() } else { super.cancelOperation(sender) }
+    }
+    override func resignFirstResponder()->Bool {
+        endTracking()
+        return super.resignFirstResponder()
+    }
+    override func viewWillMove(toWindow newWindow:NSWindow?) {
+        if newWindow !== window { endTracking() }
+        super.viewWillMove(toWindow:newWindow)
     }
     override func draw(_ dirtyRect:NSRect) {
         super.draw(dirtyRect)
         guard let boundary=insertionBoundary,numberOfRows>0 else { return }
         let y=insertionY(boundary)
         let line=NSBezierPath();line.move(to:NSPoint(x:visibleRect.minX+6,y:y));line.line(to:NSPoint(x:visibleRect.maxX-6,y:y))
-        NSColor.controlAccentColor.setStroke();line.lineWidth=2;line.stroke()
+        accent.color.setStroke();line.lineWidth=2;line.stroke()
     }
 }
 
@@ -279,27 +320,23 @@ struct StepTableView:NSViewRepresentable {
 @MainActor private final class StepActionCell:NSTableCellView {
     private let symbol=NSImageView()
     private let action=NSTextField(labelWithString:"")
-    private let detail=NSTextField(labelWithString:"")
     init(identifier:NSUserInterfaceItemIdentifier) {
         super.init(frame:.zero);self.identifier=identifier
         action.font = .systemFont(ofSize:13,weight:.medium);action.textColor = .labelColor
-        detail.font = .systemFont(ofSize:12);detail.textColor = .secondaryLabelColor
-        action.lineBreakMode = .byTruncatingTail;detail.lineBreakMode = .byTruncatingTail
-        action.maximumNumberOfLines=1;detail.maximumNumberOfLines=1
-        action.setContentCompressionResistancePriority(.defaultHigh,for:.horizontal)
-        detail.setContentCompressionResistancePriority(.defaultLow,for:.horizontal)
-        let views:[NSView]=[symbol,action,detail]
+        action.lineBreakMode = .byTruncatingTail
+        action.maximumNumberOfLines=1
+        let views:[NSView]=[symbol,action]
         for view in views { view.translatesAutoresizingMaskIntoConstraints=false;addSubview(view) }
         NSLayoutConstraint.activate([
             symbol.leadingAnchor.constraint(equalTo:leadingAnchor),symbol.centerYAnchor.constraint(equalTo:centerYAnchor),symbol.widthAnchor.constraint(equalToConstant:16),symbol.heightAnchor.constraint(equalToConstant:16),
             action.leadingAnchor.constraint(equalTo:symbol.trailingAnchor,constant:8),action.centerYAnchor.constraint(equalTo:centerYAnchor),
-            detail.leadingAnchor.constraint(equalTo:action.trailingAnchor,constant:6),detail.centerYAnchor.constraint(equalTo:centerYAnchor),detail.trailingAnchor.constraint(equalTo:trailingAnchor)
+            action.trailingAnchor.constraint(equalTo:trailingAnchor)
         ])
     }
     required init?(coder:NSCoder) { fatalError("init(coder:) has not been implemented") }
     override var backgroundStyle:NSView.BackgroundStyle { didSet { symbol.contentTintColor=backgroundStyle == .emphasized ? .alternateSelectedControlTextColor : .secondaryLabelColor } }
     func configure(name:String,detail:String,symbol nameOfSymbol:String) {
-        action.stringValue=name;self.detail.stringValue=detail
+        action.stringValue=name
         symbol.image=NSImage(systemSymbolName:nameOfSymbol,accessibilityDescription:nil)
         symbol.symbolConfiguration=NSImage.SymbolConfiguration(pointSize:12,weight:.medium)
         symbol.contentTintColor=backgroundStyle == .emphasized ? .alternateSelectedControlTextColor : .secondaryLabelColor

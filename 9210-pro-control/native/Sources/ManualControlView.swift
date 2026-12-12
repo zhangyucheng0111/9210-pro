@@ -11,12 +11,10 @@ private enum ManualFunction:String,CaseIterable,Identifiable {
     var id:String { rawValue }
     var symbol:String {
         switch self {
-        case .load: return "arrow.down.to.line"
-        case .unload: return "arrow.up.from.line"
-        case .aspirate: return "arrow.up"
-        case .dispense: return "arrow.down"
-        case .mix: return "arrow.up.arrow.down"
-        case .segmented: return "arrow.down.forward"
+        case .load:return StudioActionSymbol.name(for:1)
+        case .unload:return StudioActionSymbol.name(for:2)
+        case .aspirate,.dispense,.mix:return StudioActionSymbol.name(for:liquidEvent ?? 0)
+        case .segmented:return StudioActionSymbol.name(for:9)
         case .reset: return "arrow.counterclockwise"
         }
     }
@@ -31,37 +29,54 @@ private enum ManualFunction:String,CaseIterable,Identifiable {
 }
 
 struct ManualControlView:View {
+    @Environment(\.studioAccent) private var accent
     @ObservedObject var model:AppModel
     @ObservedObject var bluetooth:BluetoothController
+    @AppStorage("manualNavigationWidth") private var leftWidth=220.0
     @State private var showSpeeds=false
     @State private var selectedFunction:ManualFunction? = .load
     var settings:ManualControlSettings { model.manualControls }
     var tables:[JSONObject] { model.manualControlTables }
     var plates:[JSONObject] { model.workspace.worktable(settings.tableID).array("WorkTablets") }
 
+    private var validationError:String? {
+        let preview:Result<CompiledStep,Error>
+        switch selectedFunction ?? .load {
+        case .load,.unload:
+            preview=Result { try model.compiler.compileManualTip(event:selectedFunction == .unload ? 2 : 1,settings:settings) }
+        case .aspirate,.dispense,.mix:
+            guard let event=selectedFunction?.liquidEvent else { return "请选择移液操作" }
+            preview=model.manualLiquidPreview(event)
+        case .reset,.segmented:return nil
+        }
+        if case .failure(let error)=preview { return error.localizedDescription }
+        return nil
+    }
+
     var body:some View {
-        HSplitView {
+        let problem=validationError
+        LiveTwoColumns(leftWidth:$leftWidth,minimum:180,rightMinimum:640,label:"调整手动操作列表与参数栏宽度",left:
             VStack(alignment:.leading,spacing:0) {
                 Text("手动操作").font(StudioTypography.paneTitle).padding(.horizontal,16).padding(.vertical,20)
-                Divider()
-                List(selection:$selectedFunction) {
-                    Section {
-                        functionRow(.load)
-                        functionRow(.unload)
-                    } header: { functionHeader("枪头操作") }
-                    Section {
-                        functionRow(.aspirate)
-                        functionRow(.dispense)
-                        functionRow(.mix)
-                        functionRow(.segmented)
-                    } header: { functionHeader("移液操作") }
-                    Section {
-                        functionRow(.reset)
-                    } header: { functionHeader("设备") }
-                }.listStyle(.inset).disabled(model.manualControlsLocked)
-            }.frame(minWidth:180,idealWidth:210,maxWidth:260)
+                StudioRule()
+                StudioSelectionList(items:ManualFunction.allCases,selection:selectedFunction,select:{ selectedFunction=$0 }) { function,active in
+                    if function == .load { Text("枪头操作").studioGroupLabel() }
+                    if function == .aspirate { Text("移液操作").studioGroupLabel() }
+                    if function == .reset { Text("设备").studioGroupLabel() }
+                    Button { selectedFunction=function } label:{
+                        HStack(spacing:10) {
+                            Image(systemName:function.symbol).frame(width:18).accessibilityHidden(true)
+                            Text(function.rawValue)
+                        }.padding(.horizontal,10).frame(maxWidth:.infinity,minHeight:38,alignment:.leading)
+                    }.buttonStyle(StudioChoiceStyle(selected:active))
+                        .accessibilityAddTraits(active ? .isSelected : [])
+                }.padding(.horizontal,10).disabled(model.manualControlsLocked)
+            }.background(Style.surface),
+            right:
             VStack(spacing:0) {
-              ScrollView {
+              GeometryReader { area in
+               let wide=area.size.width>=860
+               ScrollView {
                 VStack(alignment:.leading,spacing:20) {
                     HStack(alignment:.firstTextBaseline,spacing:16) {
                         Text((selectedFunction ?? .load).rawValue).font(StudioTypography.pageTitle)
@@ -78,23 +93,22 @@ struct ManualControlView:View {
                                     Text(table.text("NickName","台面 \(table.integer("id"))")).tag(table.integer("id"))
                                 }
                             }
-                            .labelsHidden().frame(minWidth:140,maxWidth:300)
+                            .labelsHidden().frame(idealWidth:140,maxWidth:270,alignment:.leading).fixedSize(horizontal:true,vertical:false)
                             Text((try? model.workspace.resolvedTableHeadRange(settings.tableID)).map { "\($0) µL" } ?? "未指定移液头").font(StudioTypography.metadata).foregroundStyle(.secondary)
                         }
-                        Button("通用速度…") { showSpeeds=true }
+                        Button("通用速度…") { showSpeeds=true }.buttonStyle(StudioButtonStyle(compact:true))
                         Spacer(minLength:0)
                         Text(model.mode=="simulation" ? "模拟操作" : "实机操作").foregroundStyle(.secondary)
                     }.disabled(model.manualControlsLocked)
-                    Divider()
                     VStack(alignment:.leading,spacing:0) {
                       switch selectedFunction ?? .load {
                     case .load:
-                        tipSection(event:1,title:"插枪头")
+                        tipSection(event:1,wide:wide,validationError:problem)
                     case .unload:
-                        tipSection(event:2,title:"卸枪头")
+                        tipSection(event:2,wide:wide,validationError:problem)
                     case .aspirate,.dispense,.mix:
                         if let event=selectedFunction?.liquidEvent {
-                            ManualLiquidOperationView(model:model,event:event).id(event)
+                            ManualLiquidOperationView(model:model,event:event,wide:wide,validationError:problem).id(event)
                         }
                     case .segmented:
                         EmptyView()
@@ -102,84 +116,54 @@ struct ManualControlView:View {
                         Text(model.mode=="simulation" ? "模拟位置归零。" : "工作站复位后自动读取并核对零点。")
                             .font(StudioTypography.body).foregroundStyle(.secondary)
                       }
-                      SegmentedAspirationView(model:model,bluetooth:bluetooth,visible:selectedFunction == .segmented)
+                      SegmentedAspirationView(model:model,bluetooth:bluetooth,visible:selectedFunction == .segmented,wide:wide)
                     }
                     if !model.manualStatus.isEmpty { Text(model.manualStatus).font(.callout).textSelection(.enabled) }
                     if let fault=model.manualFault,model.mode=="hardware" { Text(fault).font(.callout).foregroundStyle(.red) }
                     if model.mode=="hardware",!bluetooth.ready { Text("连接工作站后可执行实机操作。").font(StudioTypography.caption).foregroundStyle(.secondary) }
                 }
-                .font(StudioTypography.body).padding(24).frame(maxWidth:860,alignment:.leading).frame(maxWidth:.infinity,alignment:.center)
+                .font(StudioTypography.body).padding(24).frame(maxWidth:1020,alignment:.leading).frame(maxWidth:.infinity,alignment:.center)
+               }
               }
               if selectedFunction != .segmented {
                   Divider()
-                  fixedExecutionBar
+                  fixedExecutionBar(valid:problem==nil)
               }
-            }.frame(minWidth:640)
-        }
+            }.frame(minWidth:640).background(accent.canvas)
+        )
         .groupBoxStyle(StudioGroupBoxStyle())
         .sheet(isPresented:$showSpeeds) { ManualSpeedsSheet(model:model) }
     }
 
-    private func functionHeader(_ title:String)->some View {
-        Text(title).font(StudioTypography.section).foregroundStyle(Style.ink)
-            .padding(.top,10).padding(.bottom,5)
-    }
-
-    private func functionRow(_ function:ManualFunction)->some View {
-        HStack(spacing:10) {
-            Image(systemName:function.symbol).frame(width:16).accessibilityHidden(true)
-            Text(function.rawValue)
-        }
-        .font(StudioTypography.row)
-        .frame(maxWidth:.infinity,minHeight:36,alignment:.leading)
-        .listRowSeparator(.visible)
-        .listRowSeparatorTint(Style.line)
-        .tag(function)
-    }
-
-    private func tipSection(event:Int,title:String)->some View {
+    private func tipSection(event:Int,wide:Bool,validationError:String?)->some View {
         let number=event==1 ? settings.loadPlate : settings.unloadPlate
         let plate=plates.first { $0.integer("Number")==number } ?? [:]
-        let preview=commandPreview(event:event)
-        return VStack(alignment:.leading,spacing:20) {
-                Text("选择板位、排数和起始孔位；点击孔位会选中右方及下方区域，设置自动保存。")
-                    .font(StudioTypography.caption).foregroundStyle(.secondary)
-                VStack(alignment:.leading,spacing:12) {
-                    Text("板位与孔位").font(.system(size:13,weight:.semibold))
-                    HStack(spacing:12) {
-                        Picker("板位",selection:Binding(get:{ event==1 ? settings.loadPlate : settings.unloadPlate },set:{ model.setManualPlate(event:event,number:$0) })) {
-                            if !plates.contains(where:{ $0.integer("Number")==number }) { Text("请选择板位").tag(number) }
-                            ForEach(plates,id:\.plateID) { p in
-                                Text("T\(p.integer("Number")) · \(p.object("Material").text("Name","未设置耗材"))").tag(p.integer("Number"))
-                            }
-                        }.frame(maxWidth:440,alignment:.leading)
-                    }.disabled(model.manualControlsLocked)
-                    if !plate.object("Material").isEmpty {
-                        positionSelector(event:event,material:plate.object("Material")).disabled(model.manualControlsLocked)
+        let selection=Binding(get:{ number },set:{ model.setManualPlate(event:event,number:$0) })
+        return ManualPlateLayout(plates:plates,selection:selection,wide:wide,locked:model.manualControlsLocked,error:validationError) {
+            VStack(alignment:.leading,spacing:12) {
+                HStack(spacing:12) {
+                    Label("位置与孔位",systemImage:"square.grid.3x3").font(StudioTypography.section).fixedSize()
+                    Spacer(minLength:0)
+                    PlateSelectionLabel(plates:plates,number:number)
+                }
+                if !plate.object("Material").isEmpty {
+                    StudioRule()
+                    positionSelector(event:event,material:plate.object("Material")).disabled(model.manualControlsLocked)
+                    if plate.object("Material").integer("HoleRow")>1 || plate.object("Material").integer("HoleColum")>1 {
+                        Text("点击起始孔会选中它右下方的区域，设置自动保存。")
+                            .font(StudioTypography.caption).foregroundStyle(Style.secondaryInk)
                     }
                 }
-                Divider()
-                VStack(alignment:.leading,spacing:12) {
-                    Text("定位与速度").font(.system(size:13,weight:.semibold))
-                    VStack(alignment:.leading,spacing:8) {
-                        switch preview {
-                        case .success(let command):
-                            if command.positionMM.count>=3 {
-                                Text("目标 X \(formatNumber(command.positionMM[0]))   Y \(formatNumber(command.positionMM[1]))   Z \(formatNumber(command.positionMM[2])) mm")
-                                    .font(StudioTypography.metadata).monospacedDigit().foregroundStyle(.secondary).textSelection(.enabled)
-                            }
-                        case .failure(let error):
-                            Text(error.localizedDescription).font(StudioTypography.caption).foregroundStyle(.red)
-                        }
-                        Text(event==1 ? "使用手动通用速度中的 X／Y／Z 和装头第二段参数。" : "使用手动通用速度中的 X／Y／Z 和卸头参数。退头速度已编码，机械响应取决于固件。")
-                            .font(StudioTypography.caption).foregroundStyle(.secondary)
-                    }
-                }
-        }.frame(maxWidth:.infinity,alignment:.topLeading)
+                StudioRule()
+                Text(event==1 ? "使用手动通用速度中的 X／Y／Z 和装头第二段参数。" : "使用手动通用速度中的 X／Y／Z 和卸头参数。退头速度已编码，机械响应取决于固件。")
+                    .font(StudioTypography.metadata).foregroundStyle(Style.secondaryInk).fixedSize(horizontal:false,vertical:true)
+            }
+        }
     }
 
-    private var fixedExecutionBar:some View {
-        HStack(spacing:16) {
+    private func fixedExecutionBar(valid:Bool)->some View {
+        let canExecute=valid && !model.manualControlsLocked && (model.mode != "hardware" || (bluetooth.ready && !bluetooth.uncertain && model.manualFault==nil))
+        return HStack(spacing:16) {
             Text("执行").font(.system(size:13,weight:.semibold))
             Spacer(minLength:12)
             Button(model.isStopping ? "正在停止…" : "停止",role:.destructive) { model.stop() }
@@ -189,33 +173,24 @@ struct ManualControlView:View {
                 let event=selectedFunction == .unload ? 2 : 1
                 let title=event==1 ? "插枪头" : "卸枪头"
                 Button("\(model.mode=="simulation" ? "模拟" : "执行")\(title)") { model.executeManualTip(event) }
-                    .buttonStyle(.borderedProminent).controlSize(.large)
-                    .disabled(!canExecute(preview:commandPreview(event:event)))
+                    .buttonStyle(StudioButtonStyle(primary:true))
+                    .disabled(!canExecute)
             case .aspirate,.dispense,.mix:
                 let function=selectedFunction ?? .aspirate
                 let event=function.liquidEvent ?? 3
                 Button("\(model.mode=="simulation" ? "模拟" : "执行")\(function.rawValue)") { model.executeManualLiquid(event) }
-                    .buttonStyle(.borderedProminent).controlSize(.large)
-                    .disabled(!canExecute(preview:model.manualLiquidPreview(event)))
+                    .buttonStyle(StudioButtonStyle(primary:true))
+                    .disabled(!canExecute)
             case .reset:
                 Button(model.mode=="simulation" ? "模拟复位" : "执行复位") { model.resetDevice() }
-                    .buttonStyle(.borderedProminent).controlSize(.large).disabled(!model.canReset)
+                    .buttonStyle(StudioButtonStyle(primary:true)).disabled(!model.canReset)
             case .segmented:
                 EmptyView()
             }
         }
         .padding(.horizontal,24).padding(.vertical,16)
-        .frame(maxWidth:860,alignment:.leading).frame(maxWidth:.infinity,alignment:.center)
+        .frame(maxWidth:1020,alignment:.leading).frame(maxWidth:.infinity,alignment:.center)
         .background(Style.surface)
-    }
-
-    private func commandPreview(event:Int)->Result<CompiledStep,Error> {
-        Result { try model.compiler.compileManualTip(event:event,settings:settings) }
-    }
-
-    private func canExecute(preview:Result<CompiledStep,Error>)->Bool {
-        guard !model.manualControlsLocked,case .success=preview else { return false }
-        return model.mode != "hardware" || (bluetooth.ready && !bluetooth.uncertain && model.manualFault==nil)
     }
 
     private func positionSelector(event:Int,material:JSONObject)->some View {
@@ -235,27 +210,29 @@ struct ManualControlView:View {
                         Picker("排数（列）",selection:Binding(get:{ count },set:{ model.setManualPosition(event:event,row:selectedRow,column:columns-$0) })) {
                             if count==0 { Text("重新选择").tag(0) }
                             ForEach(1...columns,id:\.self) { Text("\($0) 排").tag($0) }
-                        }.labelsHidden().frame(width:120)
+                        }.labelsHidden().frame(width:120,alignment:.leading)
                     }.frame(width:132,alignment:.leading)
                     VStack(alignment:.leading,spacing:8) {
                         Text("起始行").font(StudioTypography.metadata).foregroundStyle(.secondary)
                         Picker("起始行",selection:Binding(get:{ row },set:{ model.setManualPosition(event:event,row:$0,column:selectedColumn) })) {
                             if !(0..<rows).contains(row) { Text("重新选择").tag(row) }
                             ForEach(0..<rows,id:\.self) { Text(WellAddress.rowLabel($0)).tag($0) }
-                        }.labelsHidden().frame(width:100)
+                        }.labelsHidden().frame(width:100,alignment:.leading)
                     }.frame(width:112,alignment:.leading)
                     VStack(alignment:.leading,spacing:8) {
                         Text("起始列").font(StudioTypography.metadata).foregroundStyle(.secondary)
                         Picker("起始列",selection:Binding(get:{ column },set:{ model.setManualPosition(event:event,row:selectedRow,column:$0) })) {
                             if !(0..<columns).contains(column) { Text("重新选择").tag(column) }
                             ForEach(0..<columns,id:\.self) { Text(String($0+1)).tag($0) }
-                        }.labelsHidden().frame(width:100)
+                        }.labelsHidden().frame(width:100,alignment:.leading)
                     }.frame(width:112,alignment:.leading)
                     Spacer(minLength:0)
                 }
                 ScrollView(.horizontal) {
                     WellGrid(rows:rows,columns:columns,row:row,column:column,cellSize:24,select:{ r,c in model.setManualPosition(event:event,row:r,column:c) })
-                }.frame(height:28+Double(rows)*28)
+                }.frame(maxWidth:24+Double(columns)*28).frame(height:28+Double(rows)*28)
+                    .padding(10).background(Style.canvas,in:RoundedRectangle(cornerRadius:14))
+                    .frame(maxWidth:.infinity)
                 if valid {
                     Text("起点 \(WellAddress.label(row:row,column:column)) → \(WellAddress.label(row:rows-1,column:columns-1)) · \(count) 排 · \((rows-row)*count) 孔")
                         .font(StudioTypography.caption).monospacedDigit()

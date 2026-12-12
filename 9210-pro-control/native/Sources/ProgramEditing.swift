@@ -7,8 +7,8 @@ struct ProgramSpeed:Equatable {
     var saved:JSONObject { ["gear":gear,"acceleration":acceleration,"speed":speed] }
     static func restore(_ raw:JSONObject)->ProgramSpeed {
         ProgramSpeed(gear:(try? SpeedTable.integer(raw,"gear",within:1...10)) ?? -1,
-                     acceleration:(try? SpeedTable.integer(raw,"acceleration",within:0...255)) ?? -1,
-                     speed:(try? SpeedTable.integer(raw,"speed",within:0...255)) ?? -1)
+                     acceleration:(try? SpeedTable.integer(raw,"acceleration",within:SpeedTable.valueRange)) ?? -1,
+                     speed:(try? SpeedTable.integer(raw,"speed",within:SpeedTable.valueRange)) ?? -1)
     }
     static let types=["XSpeed","YSpeed","ZSpeed","BlowSpeed","LoadSecondSpeed","UnLoadSpeed"]
     static let labels=["XSpeed":"X 轴","YSpeed":"Y 轴","ZSpeed":"Z 轴","BlowSpeed":"吹样","LoadSecondSpeed":"装头第二段","UnLoadSpeed":"卸头"]
@@ -16,6 +16,8 @@ struct ProgramSpeed:Equatable {
 }
 
 enum SpeedTable {
+    static let valueRange=0...Int(UInt8.max)
+    static let valueRule=NumericRule.integer(min:valueRange.lowerBound,max:valueRange.upperBound)
     static func integer(_ raw:JSONObject,_ key:String,within bounds:ClosedRange<Int>) throws -> Int {
         guard let value=exactIntegerValue(raw.text(key)),bounds.contains(value) else {
             throw ControlError.invalid("\(key) 应为 \(bounds.lowerBound)–\(bounds.upperBound) 的整数")
@@ -33,7 +35,7 @@ enum SpeedTable {
             if g==gear { selected=row }
         }
         guard let row=selected else { throw ControlError.invalid("速度表 \(type) 缺少第 \(gear) 档") }
-        return ProgramSpeed(gear:gear,acceleration:try integer(row,"accSpeed",within:0...255),speed:try integer(row,"speed",within:0...255))
+        return ProgramSpeed(gear:gear,acceleration:try integer(row,"accSpeed",within:valueRange),speed:try integer(row,"speed",within:valueRange))
     }
     static let manualPositionKeys=["xAccSpeed","xSpeed","yAccSpeed","ySpeed","zAccSpeed","zSpeed"]
     static let defaultGearKeys=ProgramSpeed.types.compactMap { ProgramSpeed.configKeys[$0] }
@@ -53,6 +55,11 @@ struct ProgramFolder:Identifiable,Equatable {
 }
 
 extension Workspace {
+    func saved(selecting selection:String?)->JSONObject {
+        var value=saved
+        value["selection"]=selection ?? ""
+        return value
+    }
     var saved:JSONObject {
         var result:JSONObject=["format":"9210-mac-workspace-v1","tables":tables,"programs":programs.map(\.saved),"deletedPrograms":deletedPrograms.map(\.saved),"source":source]
         if let settings=manualControls { result["manualControls"]=settings.saved }

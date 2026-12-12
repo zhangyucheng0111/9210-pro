@@ -5,6 +5,7 @@ import Foundation
         let model=AppModel()
         var program=Program.blank(name:"吹样试用",table:8)
         let compiler=model.compiler
+        try checkSpeedEncoding(compiler)
         let regular=try compiler.compile(step(4),program:program)
         let zeros=try compiler.compile(step(4,lift:"0",wait:"0"),program:program)
         precondition(regular.bytes==zeros.bytes && zeros.deferredBlowout==nil)
@@ -64,6 +65,88 @@ import Foundation
         precondition(manual.text("state")=="complete" && manual.object("response").array("phases").count==3)
         print("Compiler, sequencer, whole-program simulation and manual simulation passed")
         try checkEditorDefaults(model)
+        try checkWorkspaceEditing(model)
+    }
+
+    @MainActor static func checkWorkspaceEditing(_ model:AppModel) throws {
+        var copy=model.workspace
+        precondition(copy.plungerZeroReference=="10.89" && copy.config.text("imbibingFixedStep")=="1")
+        var config=copy.config
+        config.removeValue(forKey:"imbZero")
+        copy.tables["ZWorkConfig"]=config
+        precondition(copy.plungerZeroReference=="10.89" && copy.config["imbZero"]==nil)
+        config["imbZero"]="11.03"
+        copy.tables["ZWorkConfig"]=config
+        precondition(copy.plungerZeroReference=="11.03")
+        var program=Program.blank(table:8)
+        program.steps=[Step.blank(7),Step.blank(7),Step.blank(7)]
+        model.workspace.programs.append(program)
+        model.select(program.id)
+        let ids=program.steps.map(\.id)
+        model.selectSteps([ids[0],ids[2],"missing"])
+        precondition(model.chosenStepIDs==[ids[0],ids[2]] && model.selectedStep==ids[2])
+        model.selectSteps([ids[0]])
+        precondition(model.selectedStep==ids[0])
+        model.setField("wait_time","9")
+        precondition(model.step?.displayRevision != program.steps[0].displayRevision)
+        precondition(model.program?.steps[1].displayRevision==program.steps[1].displayRevision)
+        let editedRevision=model.step?.displayRevision,unchanged=model.selectedRaw
+        model.selectedRaw=unchanged
+        precondition(model.step?.displayRevision==editedRevision)
+        model.undoEdit()
+        precondition(!model.canUndo && model.step?.displayRevision==program.steps[0].displayRevision)
+        model.redoEdit()
+        model.rememberPositionSelection(.init(tableID:8,plateNumber:2))
+        model.updateSettings { $0.updatePlate(tableID:8,number:2) { $0["Name"]="测试" } }
+        precondition(model.canUndo && model.workspace.positionSettingsSelection().plateNumber==2)
+        model.reorderSteps(ids:[ids[0]],to:3)
+        precondition(model.stepIndices[ids[0]]==2 && model.step?.raw.text("wait_time")=="9")
+        model.undoEdit()
+        precondition(model.stepIndices[ids[0]]==0 && model.canRedo)
+        model.redoEdit()
+        precondition(model.stepIndices[ids[0]]==2)
+        model.updateSettings { $0.programs[0].range=1000 }
+        precondition(!model.canUndo && !model.canRedo)
+        model.save()
+        model.setField("wait_time","10")
+        try model.flush()
+        let saved=try require(jsonObject(Data(contentsOf:model.dataDirectory.appendingPathComponent("workspace.json"))) as? JSONObject)
+        let restored=try Workspace.restore(saved)
+        precondition(saved.text("selection")==program.id && restored.programs.last?.steps.last?.raw.text("wait_time")=="10")
+        precondition(saved["programsRevision"]==nil && saved.array("programs").last?.array("steps").last?["displayRevision"]==nil)
+        print("Plunger reference, multi-selection, editing, history and workspace persistence passed")
+    }
+
+    static func checkSpeedEncoding(_ compiler:Compiler) throws {
+        var manual=ManualControlSettings.defaults(workspace:compiler.workspace,tableID:8)
+        var program=Program.blank(table:8)
+        let unload=Step.blank(2,plate:manual.unloadPlate)
+        for (acceleration,speed) in [(0,255),(255,0),(20,10)] {
+            let row:JSONObject=["gear":1,"accSpeed":String(acceleration),"speed":String(speed)]
+            let tables:JSONObject=["SpeedConfig":[["SpeedType":"UnLoadSpeed","SpeedList":[row]]]]
+            let setting=try SpeedTable.setting(tables,type:"UnLoadSpeed",gear:1)
+            program.motionSpeeds["UnLoadSpeed"]=setting
+            manual.motionSpeeds["UnLoadSpeed"]=setting
+            let automatic=try compiler.compile(unload,program:program)
+            let standalone=try compiler.compileManualTip(event:2,settings:manual)
+            for action in [automatic,standalone] {
+                let frame=try Wire.decode(require(action.bytes))
+                precondition(frame.code==2 && frame.payload.suffix(2).elementsEqual([UInt8(acceleration),UInt8(speed)]))
+            }
+        }
+        for invalid in ["-1","256","1.5",""] {
+            precondition(!SpeedTable.valueRule.isValid(invalid))
+            for key in ["speed","accSpeed"] {
+                var row:JSONObject=["gear":1,"accSpeed":20,"speed":10]
+                row[key]=invalid
+                let tables:JSONObject=["SpeedConfig":[["SpeedType":"UnLoadSpeed","SpeedList":[row]]]]
+                do {
+                    _=try SpeedTable.setting(tables,type:"UnLoadSpeed",gear:1)
+                    preconditionFailure("Accepted an invalid speed table value")
+                } catch ControlError.invalid(_) {}
+            }
+        }
+        print("Speed table bounds and manual/program unload encoding passed")
     }
 
     @MainActor static func checkEditorDefaults(_ model:AppModel) throws {

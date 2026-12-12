@@ -2,9 +2,11 @@ import SwiftUI
 import AppKit
 
 struct ProgramLibraryView:View {
+    @Environment(\.studioAccent) private var accent
     @ObservedObject var model:AppModel
     let resetWidths:()->Void
     @State private var search=""
+    @FocusState private var searchFocused:Bool
     @State private var collapsed:Set<String>=[]
     @State private var sidebarSelection=ProgramLibraryTable.Selection()
     @State private var folderEdit:FolderEdit?
@@ -65,15 +67,22 @@ struct ProgramLibraryView:View {
         let visible=rows
         VStack(alignment:.leading,spacing:0) {
             HStack {
-                Text("程序").font(StudioTypography.paneTitle)
+                Text("程序库").font(StudioTypography.paneTitle)
                 Spacer()
-                Button { folderEdit=FolderEdit() } label:{ Image(systemName:"folder.badge.plus") }
-                    .buttonStyle(.borderless).help("新建文件夹").accessibilityLabel("新建文件夹")
-            }.padding(.horizontal,16).padding(.top,17).padding(.bottom,11)
+                Button { folderEdit=FolderEdit() } label:{ Image(systemName:"folder.badge.plus").frame(width:30,height:30) }
+                    .buttonStyle(StudioChoiceStyle(selected:false)).help("新建文件夹").accessibilityLabel("新建文件夹")
+            }.padding(.leading,16).padding(.trailing,10).padding(.top,12).padding(.bottom,8)
             HStack(spacing:7) {
                 Image(systemName:"magnifyingglass").foregroundStyle(.secondary).accessibilityHidden(true)
-                TextField("查找程序",text:$search).textFieldStyle(.plain)
-            }.font(StudioTypography.metadata).padding(7).background(Style.surface,in:RoundedRectangle(cornerRadius:6)).padding(.horizontal,12).padding(.bottom,8)
+                TextField("查找程序",text:$search).textFieldStyle(.plain).focused($searchFocused)
+                if !search.isEmpty {
+                    Button { search="";searchFocused=true } label:{ Image(systemName:"xmark.circle.fill").frame(width:22,height:24).contentShape(Rectangle()) }
+                        .buttonStyle(.plain).foregroundStyle(.secondary).accessibilityLabel("清空搜索")
+                }
+            }.font(StudioTypography.metadata).padding(.leading,10).padding(.trailing,6).frame(height:34)
+                .background(Style.surface,in:RoundedRectangle(cornerRadius:10))
+                .overlay(RoundedRectangle(cornerRadius:10).strokeBorder(searchFocused ? accent.fill : Style.line).allowsHitTesting(false))
+                .padding(.horizontal,12).padding(.bottom,9)
             ProgramLibraryTable(model:model,rows:visible,searching:!query.isEmpty,sidebarSelection:$sidebarSelection,toggleFolder:{ id in
                 if collapsed.contains(id) { collapsed.remove(id) } else { collapsed.insert(id) }
             },actions:rowActions,expandFolder:{ collapsed.remove($0) })
@@ -84,7 +93,8 @@ struct ProgramLibraryView:View {
             }
             Divider()
             HStack {
-                Button { model.showNewProgram=true } label:{ Label("新建程序…",systemImage:"plus") }
+                Button { model.showNewProgram=true } label:{ Label("新建程序",systemImage:"plus").frame(maxWidth:.infinity,alignment:.leading).padding(.horizontal,8).frame(height:32) }
+                    .buttonStyle(StudioChoiceStyle(selected:false))
                 Spacer(minLength:8)
                 Menu {
                     let selection=sidebarSelection
@@ -106,11 +116,11 @@ struct ProgramLibraryView:View {
                         .disabled(exportedProgramIDs(selection).isEmpty)
                     Divider()
                     Button("恢复默认栏宽",action:resetWidths)
-                } label:{ Image(systemName:"ellipsis.circle") }
-                .menuStyle(.borderlessButton).fixedSize().accessibilityLabel("程序更多操作")
-            }.controlSize(.small).padding(12)
+                } label:{ Image(systemName:"ellipsis.circle").frame(width:28,height:28) }
+                .menuStyle(.borderlessButton).menuIndicator(.hidden).fixedSize().accessibilityLabel("程序更多操作")
+            }.padding(.horizontal,10).padding(.vertical,8)
         }
-        .disabled(model.programEditingLocked)
+        .background(accent.canvas).disabled(model.programEditingLocked)
         .onChange(of:activeProgramFolder) { _, id in if let id=id { collapsed.remove(id) } }
         .onChange(of:model.workspaceIdentity) { _,_ in collapsed=[];search="";folderEdit=nil;moveRequest=nil;pendingDeletion=nil }
         .sheet(item:$folderEdit) { edit in

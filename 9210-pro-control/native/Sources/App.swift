@@ -16,7 +16,8 @@ import AppKit
     @NSApplicationDelegateAdaptor(AppDelegate.self) var delegate
     @StateObject private var model=AppModel()
     var body: some Scene {
-        WindowGroup("9210 Pro · 移液工作站") { MainView(model:model).onAppear { delegate.model=model;model.startBluetoothOnLaunch();NSApp.activate(ignoringOtherApps:true) } }
+        WindowGroup("9210 Pro") { MainView(model:model).onAppear { delegate.model=model;model.startBluetoothOnLaunch();NSApp.activate(ignoringOtherApps:true) } }
+            .windowStyle(.hiddenTitleBar)
             .defaultSize(width:1380,height:880)
             .commands {
                 CommandGroup(replacing:.newItem) { Button("新建程序…") { model.showNewProgram=true }.keyboardShortcut("n").disabled(model.programEditingLocked);Button("从 Split / Pool 示例创建…") { model.showTemplate=true }.disabled(model.programEditingLocked);Button("导入工作区…") { model.importData() }.keyboardShortcut("o").disabled(model.manualControlsLocked);Button("保存到 Mac") { model.save() }.keyboardShortcut("s");Button("导出工作区…") { model.exportData() }.keyboardShortcut("e") }

@@ -1,59 +1,171 @@
 import SwiftUI
+import AppKit
+
+private enum StudioPage:String,CaseIterable {
+    case program="程序 / 单步",manual="手动操作",position="位置 / 底板"
+    case speed="速度 / 设备参数",library="液体 / 耗材",log="通信记录"
+    static let primary:[StudioPage]=[.program,.manual,.position,.speed,.library]
+    var symbol:String {
+        switch self {
+        case .program:return "list.bullet.rectangle"
+        case .manual:return "hand.point.up.left"
+        case .position:return "square.grid.2x2"
+        case .speed:return "speedometer"
+        case .library:return "drop"
+        case .log:return "text.alignleft"
+        }
+    }
+}
+
+private struct StudioPages:NSViewRepresentable {
+    let model:AppModel
+    let selection:StudioPage
+    let disabled:Bool
+    @Environment(\.studioAccent) private var accent
+    final class PageItem:NSTabViewItem {
+        var accent:StudioAccent?
+        var disabled=false
+    }
+    func makeNSView(context:Context)->NSTabView {
+        let tabs=NSTabView()
+        tabs.tabViewType = .noTabsNoBorder
+        tabs.drawsBackground=false
+        return tabs
+    }
+    func updateNSView(_ tabs:NSTabView,context:Context) {
+        if let item=tabs.tabViewItems.first(where:{ $0.identifier as? String==selection.rawValue }) as? PageItem,
+           let host=item.view as? NSHostingView<AnyView> {
+            if item.accent != accent || item.disabled != disabled {
+                item.accent=accent;item.disabled=disabled
+                host.rootView=content
+            }
+            if tabs.selectedTabViewItem !== item { tabs.selectTabViewItem(item) }
+        } else {
+            let item=PageItem(identifier:selection.rawValue)
+            item.accent=accent;item.disabled=disabled
+            item.label=selection.rawValue
+            let host=NSHostingView(rootView:content)
+            host.sizingOptions=[]
+            item.view=host
+            tabs.addTabViewItem(item)
+            tabs.selectTabViewItem(item)
+        }
+    }
+    private var content:AnyView {
+        AnyView(page.disabled(disabled).studioTheme(accent).environment(\.colorScheme,.light))
+    }
+    @ViewBuilder private var page:some View {
+        switch selection {
+        case .program:ProgramView(model:model)
+        case .manual:ManualControlView(model:model,bluetooth:model.bluetooth)
+        case .position:PositionSettingsView(model:model,bluetooth:model.bluetooth)
+        case .speed:SpeedSettingsView(model:model)
+        case .library:LibrarySettingsView(model:model)
+        case .log:CommunicationView(model:model,bluetooth:model.bluetooth)
+        }
+    }
+}
 
 struct MainView: View {
     @ObservedObject var model:AppModel
     @ObservedObject var bluetooth:BluetoothController
-    @State private var tab=0
+    @State private var tab=StudioPage.program
+    @AppStorage(StudioAccent.preference) private var accent=StudioAccent.standard
     @State private var pendingManualTableSync=false
     init(model:AppModel) { self.model=model;self.bluetooth=model.bluetooth }
+    private var pageDisabled:Bool {
+        switch tab {
+        case .program:return (model.manualBusy || model.isStopping) && !model.isResetting && !model.isRunningSingleStep
+        case .speed,.library:return model.manualBusy || model.isStopping
+        default:return false
+        }
+    }
+    private func navigation(icons:Bool)->some View {
+        HStack(spacing:3) {
+            ForEach(StudioPage.primary,id:\.self) { page in
+                Button { tab=page } label:{
+                    HStack(spacing:6) {
+                        if icons { Image(systemName:page.symbol).accessibilityHidden(true) }
+                        Text(page.rawValue)
+                    }.padding(.horizontal,icons ? 11 : 8).frame(height:34)
+                }.buttonStyle(StudioChoiceStyle(selected:tab==page))
+                    .accessibilityAddTraits(tab==page ? .isSelected : [])
+            }
+            Menu {
+                Button { tab = .log } label:{ Label(StudioPage.log.rawValue,systemImage:StudioPage.log.symbol) }
+            } label:{
+                Image(systemName:"ellipsis.circle").font(.system(size:16))
+            }.menuStyle(.borderlessButton).menuIndicator(.hidden).tint(tab == .log ? accent.ink : Style.ink)
+                .fixedSize().frame(width:34,height:34)
+                .background(tab == .log ? accent.selection : Color.clear,in:RoundedRectangle(cornerRadius:10))
+                .accessibilityLabel("更多").help("更多 · 通信记录")
+        }.fixedSize()
+    }
     var body:some View {
         VStack(spacing:0) {
-            HStack(spacing:16) {
-                Text("9210 Pro").font(.system(size:20,weight:.semibold))
+            HStack(spacing:12) {
+                HStack(spacing:9) {
+                    Grid(horizontalSpacing:3,verticalSpacing:3) {
+                        ForEach(0..<3,id:\.self) { row in
+                            GridRow {
+                                ForEach(0..<3,id:\.self) { column in
+                                    Circle().fill(row==0 && column==0 ? accent.fill : Style.ink).frame(width:4,height:4)
+                                }
+                            }
+                        }
+                    }.accessibilityHidden(true)
+                    Text("9210 Pro").font(.system(size:18,weight:.semibold)).fixedSize()
+                }
+                ViewThatFits(in:.horizontal) {
+                    navigation(icons:true)
+                    navigation(icons:false)
+                }
+                Spacer(minLength:4)
                 Rectangle().fill(Style.line).frame(width:1,height:20)
                 HStack(spacing:7) {
-                    Circle().fill(bluetooth.ready ? Color.blue : Color.secondary.opacity(0.55)).frame(width:6,height:6)
-                    Text(bluetooth.status).font(.system(size:12)).foregroundStyle(.secondary).lineLimit(1)
-                }
-                Button("连接…") { model.showDevice=true }.disabled(model.isRunning || model.manualBusy || model.isStopping)
-                Spacer(minLength:12)
+                    Circle().fill(bluetooth.ready ? accent.fill : Color.secondary.opacity(0.55)).frame(width:7,height:7)
+                    Text(bluetooth.status).font(StudioTypography.metadata).foregroundStyle(.secondary)
+                        .lineLimit(1).truncationMode(.tail).help(bluetooth.status)
+                }.frame(minWidth:54,alignment:.leading).layoutPriority(-1)
+                Button("连接…") { model.showDevice=true }.buttonStyle(StudioButtonStyle())
+                    .disabled(model.isRunning || model.manualBusy || model.isStopping)
                 Picker("模式",selection:$model.mode) { Text("模拟").tag("simulation");Text("实机").tag("hardware") }
-                    .pickerStyle(.segmented).labelsHidden().frame(width:132)
+                    .pickerStyle(.segmented).labelsHidden().frame(width:116).tint(Style.ink)
                     .disabled(model.isRunning || model.manualBusy || model.isStopping || bluetooth.busy)
-                Button("复位") { model.resetDevice() }.disabled(!model.canReset)
+                Button("复位") { model.resetDevice() }.buttonStyle(StudioButtonStyle()).disabled(!model.canReset)
                 Button(role:.destructive) { model.stop() } label: { Label("停止",systemImage:"stop.fill") }
+                    .tint(.red)
                     .disabled(model.isStopping || (!model.isRunning && !model.manualBusy && !bluetooth.ready))
-            }.controlSize(.regular).padding(.horizontal,22).padding(.vertical,14)
-            Divider()
-            TabView(selection:$tab) {
-                ProgramView(model:model).disabled((model.manualBusy || model.isStopping) && !model.isResetting && !model.isRunningSingleStep).tabItem { Text("程序 / 单步") }.tag(0)
-                ManualControlView(model:model,bluetooth:bluetooth).tabItem { Text("手动操作") }.tag(5)
-                PositionSettingsView(model:model,bluetooth:bluetooth).tabItem { Text("位置 / 底板") }.tag(1)
-                SpeedSettingsView(model:model).disabled(model.manualBusy || model.isStopping).tabItem { Text("速度 / 设备参数") }.tag(2)
-                LibrarySettingsView(model:model).disabled(model.manualBusy || model.isStopping).tabItem { Text("液体 / 耗材") }.tag(3)
-                CommunicationView(model:model,bluetooth:bluetooth).tabItem { Text("通信记录") }.tag(4)
-            }
+            }.controlSize(.regular).padding(.horizontal,18).frame(height:56).background(accent.canvas,ignoresSafeAreaEdges:[])
+            Rectangle().fill(Style.line).frame(height:1)
+            StudioPages(model:model,selection:tab,disabled:pageDisabled)
             .onChange(of:tab) { _,page in
-                pendingManualTableSync = page==5 && model.manualControlsLocked
-                if page==5 && !pendingManualTableSync { model.matchManualTableToProgram() }
+                pendingManualTableSync = page == .manual && model.manualControlsLocked
+                if page == .manual && !pendingManualTableSync { model.matchManualTableToProgram() }
             }
             .onChange(of:model.manualControlsLocked) { _,locked in
-                if !locked && tab==5 && pendingManualTableSync {
+                if !locked && tab == .manual && pendingManualTableSync {
                     pendingManualTableSync=false
                     model.matchManualTableToProgram()
                 }
             }
-            Divider()
+            Rectangle().fill(Style.line).frame(height:1)
             HStack {
                 HStack(spacing:7) {
                     if model.manualBusy { ProgressView().controlSize(.small) }
-                    else { Image(systemName:model.isRunning ? "play.circle.fill" : "circle.inset.filled").foregroundStyle(model.isRunning ? Color.blue : Color.secondary) }
+                    else { Image(systemName:model.isRunning ? "play.circle.fill" : "circle.inset.filled").foregroundStyle(model.isRunning ? accent.ink : Color.secondary) }
                     Text(model.manualBusy ? (model.manualStatus.isEmpty ? "手动操作中…" : model.manualStatus) : model.phase).fontWeight(.medium)
                 }
                 if model.isRunning { ProgressView(value:model.progress).frame(width:160);Text("\(max(0,model.currentIndex+1)) / \(model.runningStepCount)") }
-                Spacer();Text(model.notice).foregroundStyle(.secondary).lineLimit(1)
-            }.font(.system(size:11)).padding(.horizontal,18).padding(.vertical,9)
-        }.frame(minWidth:1120,minHeight:700).preferredColorScheme(.light).groupBoxStyle(StudioGroupBoxStyle())
+                Spacer();Text(model.notice).foregroundStyle(.secondary).lineLimit(1).help(model.notice)
+                Rectangle().fill(Style.line).frame(width:1,height:14).padding(.horizontal,4)
+                StudioThemePicker(selection:$accent).fixedSize()
+            }.font(StudioTypography.caption).padding(.leading,18).padding(.trailing,10).frame(minHeight:32).background(accent.canvas)
+        }.frame(minWidth:1120,minHeight:700)
+        .background(Style.surface,ignoresSafeAreaEdges:[])
+        .background(Color(nsColor:accent.titleBarColor),ignoresSafeAreaEdges:.top)
+        .preferredColorScheme(.light)
+        .background(StudioWindowStyle(accent:accent).allowsHitTesting(false))
         .modifier(ResetCompletionOverlay(model:model))
         .sheet(isPresented:$model.showDevice) { DeviceSheet(model:model,bluetooth:bluetooth) }
         .sheet(isPresented:$model.showTemplate) { TemplateSheet(model:model) }
@@ -64,6 +176,7 @@ struct MainView: View {
             JSONEditor(title:"步骤完整参数",initial:model.rawText,onSave:{ model.rawText=$0;model.applyRaw() },onCancel:{ model.showRaw=false })
         }
         .alert("操作未完成",isPresented:Binding(get:{ model.error != nil },set:{ if !$0 { model.error=nil } })) { Button("知道了",role:.cancel) { model.error=nil } } message:{ Text(model.error ?? "") }
+        .studioTheme(accent)
     }
 }
 
@@ -75,7 +188,7 @@ private struct ResetCompletionOverlay:ViewModifier {
             Group {
                 if let id=model.resetCompletionID {
                     HStack(spacing:8) {
-                        Image(systemName:"checkmark.circle.fill").foregroundStyle(.green).accessibilityHidden(true)
+                        Image(systemName:"checkmark.circle.fill").foregroundStyle(.tint).accessibilityHidden(true)
                         Text("复位完毕").foregroundStyle(Style.ink)
                     }
                     .font(.system(size:13,weight:.medium))
@@ -98,7 +211,8 @@ struct CommunicationView:View {
     @ObservedObject var bluetooth:BluetoothController
     var body:some View {
         VStack(alignment:.leading,spacing:10) {
-            HStack { Text(bluetooth.linkDetails.isEmpty ? "连接后显示写入方式与分包上限" : bluetooth.linkDetails).foregroundStyle(.secondary);Spacer();Button("打开记录文件夹") { model.openRecords() };Button("清空显示") { model.console=[] } }
+            HStack { Text("通信记录").font(StudioTypography.paneTitle);Spacer();Button("打开记录文件夹") { model.openRecords() };Button("清空显示") { model.console=[] } }.buttonStyle(StudioButtonStyle())
+            Text(bluetooth.linkDetails.isEmpty ? "连接后显示写入方式与分包上限" : bluetooth.linkDetails).foregroundStyle(.secondary)
             Text(bluetooth.lastTransfer).font(StudioTypography.caption)
             List(model.console) { line in HStack(alignment:.top,spacing:10) { Text(line.time,style:.time).frame(width:72,alignment:.leading);Text(line.kind).frame(width:60,alignment:.leading);Text(line.message).textSelection(.enabled) }.font(.system(size:11,design:.monospaced)).padding(.vertical,4) }.listStyle(.inset)
             Text("通信原文自动写入 communication 文件夹；超时不会自动重发动作。").font(StudioTypography.caption).foregroundStyle(.secondary)
@@ -129,7 +243,7 @@ struct DeviceSheet: View {
                 Button("连接默认设备") { bluetooth.connectDefaultDevice() }.disabled(bluetooth.ready || bluetooth.connecting || model.manualControlsLocked)
             }
             Text("更换设备后，成功连接的新设备会成为下次打开时的默认设备。").font(StudioTypography.caption).foregroundStyle(.secondary)
-            HStack { Circle().fill(bluetooth.ready ? Style.blue : Style.muted).frame(width:7,height:7);Text(bluetooth.status).font(.system(size:12));Spacer();Button(bluetooth.scanning ? "扫描中…" : "查找设备") { bluetooth.scan() }.disabled(bluetooth.scanning || bluetooth.ready || bluetooth.connecting) }
+            HStack { Circle().fill(.tint).saturation(bluetooth.ready ? 1 : 0).frame(width:7,height:7);Text(bluetooth.status).font(.system(size:12));Spacer();Button(bluetooth.scanning ? "扫描中…" : "查找设备") { bluetooth.scan() }.disabled(bluetooth.scanning || bluetooth.ready || bluetooth.connecting) }
             List(bluetooth.devices,selection:$selected) { d in HStack { VStack(alignment:.leading,spacing:4) { HStack { Text(d.name).font(.headline);if d.id==bluetooth.preferredDeviceID { Text("默认").font(StudioTypography.caption).foregroundStyle(.secondary) } };Text(d.id.uuidString).font(.system(size:10,design:.monospaced)).foregroundStyle(Style.muted) };Spacer();Text(d.rssi==0 ? "已记住" : "\(d.rssi) dBm").font(.system(size:11,design:.monospaced)) }.padding(.vertical,6).tag(d.id) }.frame(height:240).border(Style.line)
             HStack {
                 Button(bluetooth.connecting ? "取消连接" : "断开连接") { bluetooth.disconnect() }.disabled(!bluetooth.ready && !bluetooth.connecting)
@@ -184,7 +298,7 @@ struct TemplateSheet: View {
             Picker("列数",selection:$columns) { Text("两列 · 6 轮").tag(2);Text("四列 · 3 轮").tag(4) }.pickerStyle(.segmented)
             HStack { Text("每孔转移量");ValidatedNumericField("µL",text:$volume,rule:volumeRule).frame(width:100).accessibilityLabel("每孔转移量");Text("µL");Spacer(minLength:0) }.studioParameterRow()
             if let amount=parsedVolume {
-                Text(kind=="pool" ? "每个 PCR 管增加 \(formatNumber(amount*Double(12/columns))) µL，另计初始量和辅助段。" : "每个源孔累计转出 \(formatNumber(amount*Double(12/columns))) µL，另计损耗和源液余量。").font(.system(size:12)).foregroundStyle(Style.blue)
+            Text(kind=="pool" ? "每个 PCR 管增加 \(formatNumber(amount*Double(12/columns))) µL，另计初始量和辅助段。" : "每个源孔累计转出 \(formatNumber(amount*Double(12/columns))) µL，另计损耗和源液余量。").font(.system(size:12)).foregroundStyle(.tint)
             } else {
                 Text("每孔转移量应大于 0 且不超过 \(templateRange) µL，可输入小数。").font(.system(size:12)).foregroundStyle(.red)
             }

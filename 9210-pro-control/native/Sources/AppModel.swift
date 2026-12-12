@@ -2,6 +2,7 @@ import Foundation
 import AppKit
 import UniformTypeIdentifiers
 import Combine
+import Observation
 
 struct ConsoleEntry: Identifiable {
     let id = UUID()
@@ -9,12 +10,20 @@ struct ConsoleEntry: Identifiable {
     let kind: String
     let message: String
 }
+@MainActor @Observable private final class StepSelection {
+    var lead:String?
+    var ids:Set<String>=[]
+}
 @MainActor final class AppModel: ObservableObject {
-    @Published var workspace: Workspace
+    @Published var workspace:Workspace {
+        didSet { manualDisplayDrafts.removeAll(keepingCapacity:true) }
+    }
+    private var manualDisplayDrafts:[Int:JSONObject]=[:]
     @Published private(set) var workspaceIdentity=UUID()
     @Published var selection: String?
-    @Published var selectedStep: String?
-    @Published var selectedSteps:Set<String> = []
+    private let stepSelection=StepSelection()
+    var selectedStep:String? { stepSelection.lead }
+    var selectedSteps:Set<String> { stepSelection.ids }
     @Published var compiled: [CompiledStep] = []
     @Published var compileError: String?
     @Published var error: String?
@@ -59,16 +68,32 @@ struct ConsoleEntry: Identifiable {
     private var manualUsesHardware=false
     private var run: JSONObject?
     private var runFile: URL?
-    var program: Program? { workspace.programs.first { $0.id == selection } }
+    private var indexedRevision:UUID?
+    private var cachedIndices:[String:Int]=[:]
+    var program:Program? {
+        guard let selection else { return nil }
+        return workspace.programs.first { $0.id==selection }
+    }
     var programHeadRange:Int {
         guard let program else { return 20 }
         return (try? workspace.resolvedTableHeadRange(program.worktableID)) ?? program.range
     }
-    var step: Step? { program?.steps.first { $0.id == selectedStep } }
+    private func stepIndices(in program:Program)->[String:Int] {
+        if indexedRevision != program.stepsRevision {
+            cachedIndices=Dictionary(program.steps.enumerated().map { ($0.element.id,$0.offset) },uniquingKeysWith:{ first,_ in first })
+            indexedRevision=program.stepsRevision
+        }
+        return cachedIndices
+    }
+    var stepIndices:[String:Int] { program.map { stepIndices(in:$0) } ?? [:] }
+    var step:Step? {
+        guard let selectedStep,let program,let index=stepIndices(in:program)[selectedStep] else { return nil }
+        return program.steps[index]
+    }
     var chosenStepIDs:Set<String> {
-        let valid=Set(program?.steps.map(\.id) ?? [])
-        if let lead=selectedStep,!selectedSteps.contains(lead),valid.contains(lead) { return [lead] }
-        return selectedSteps.intersection(valid)
+        let indices=stepIndices
+        if let lead=selectedStep,!selectedSteps.contains(lead),indices[lead] != nil { return [lead] }
+        return selectedSteps.filter { indices[$0] != nil }
     }
     var activeCompiled: CompiledStep? {
         let steps=isRunning ? runningCompiled : compiled
@@ -91,7 +116,14 @@ struct ConsoleEntry: Identifiable {
     var canRedo: Bool { !programEditingLocked && !redoHistory.isEmpty }
     var selectedRaw: JSONObject {
         get { step?.raw ?? [:] }
-        set { guard let id=selectedStep else { return };mutate { p in if let i=p.steps.firstIndex(where:{ $0.id == id }) { p.steps[i].raw=newValue;p.orderConfirmed=false } } }
+        set {
+            guard let id=selectedStep,let program,let index=stepIndices(in:program)[id],
+                  !NSDictionary(dictionary:program.steps[index].raw).isEqual(to:newValue) else { return }
+            mutate { current in
+                current.steps[index].raw=newValue
+                current.orderConfirmed=false
+            }
+        }
     }
 
     init() {
@@ -142,38 +174,52 @@ struct ConsoleEntry: Identifiable {
         currentIndex = -1;progress=0
     }
     func select(_ id: String) { guard !programEditingLocked else { return };selection=id;selectStep(program?.steps.first?.id);undoHistory=[];redoHistory=[];invalidateCompilation();scheduleSave() }
-    private var savedWorkspace:JSONObject { var value=workspace.saved;value["selection"]=selection ?? "";return value }
-    func selectStep(_ id:String?) { guard !programEditingLocked else { return };selectedStep=id;selectedSteps=id.map { [$0] } ?? [] }
+    func selectStep(_ id:String?) {
+        guard !programEditingLocked else { return }
+        let ids:Set<String>=id.map { [$0] } ?? []
+        if selectedStep != id { stepSelection.lead=id }
+        if selectedSteps != ids { stepSelection.ids=ids }
+    }
     func selectSteps(_ ids:Set<String>) {
         guard !programEditingLocked else { return }
-        let valid=ids.intersection(Set(program?.steps.map(\.id) ?? []))
+        let indices=stepIndices
+        let valid=ids.filter { indices[$0] != nil }
         let added=valid.subtracting(selectedSteps)
-        selectedSteps=valid
-        if let latest=program?.steps.last(where:{ added.contains($0.id) }) { selectedStep=latest.id }
-        else if !valid.contains(selectedStep ?? "") { selectedStep=program?.steps.first(where:{ valid.contains($0.id) })?.id }
+        if selectedSteps != valid { stepSelection.ids=valid }
+        if let latest=added.max(by:{ indices[$0,default:0]<indices[$1,default:0] }) {
+            if latest != selectedStep { stepSelection.lead=latest }
+        } else if !valid.contains(selectedStep ?? "") {
+            let first=valid.min(by:{ indices[$0,default:0]<indices[$1,default:0] })
+            if first != selectedStep { stepSelection.lead=first }
+        }
     }
     private func invalidateCompilation() {
-        compiled=[];compileError=nil
-        if !isRunning { currentIndex = -1;progress=0 }
+        if !compiled.isEmpty { compiled=[] }
+        if compileError != nil { compileError=nil }
+        if !isRunning {
+            if currentIndex != -1 { currentIndex = -1 }
+            if progress != 0 { progress=0 }
+        }
     }
     func scheduleSave() {
-        saveRevision += 1;saveStatus="等待自动保存"
+        saveRevision += 1
+        if saveStatus != "等待自动保存" { saveStatus="等待自动保存" }
         saveTask?.cancel();saveTask=Task { do { try await Task.sleep(nanoseconds:450_000_000) } catch { return };self.save() }
     }
     func save() {
         saveTask?.cancel();saveTask=nil
         saveRevision += 1;let revision=saveRevision;saveStatus="正在保存…"
-        writer.write(savedWorkspace,to:dataDirectory.appendingPathComponent("workspace.json")) { [weak self] error in
+        writer.writeWorkspace(workspace,selection:selection,to:dataDirectory.appendingPathComponent("workspace.json")) { [weak self] error in
             Task { @MainActor in
                 guard let self=self else { return }
                 if let error=error { self.error="保存失败："+error.localizedDescription }
                 guard self.saveRevision==revision else { return }
                 self.saveStatus=error == nil ? "已保存 · 自动保存开启" : "保存失败"
-                if error == nil { self.notice="已保存到 Mac" }
+                if error == nil,self.notice != "已保存到 Mac" { self.notice="已保存到 Mac" }
             }
         }
     }
-    func flush() throws { saveTask?.cancel();saveTask=nil;try writer.writeAndWait(savedWorkspace,to:dataDirectory.appendingPathComponent("workspace.json")) }
+    func flush() throws { saveTask?.cancel();saveTask=nil;try writer.writeAndWait(workspace.saved(selecting:selection),to:dataDirectory.appendingPathComponent("workspace.json")) }
     // These edits only receive the tables dictionary: they cannot rewrite programs
     // and therefore need neither program fingerprints nor undo-history invalidation.
     func updateTables(_ change:(inout JSONObject)->Void) {
@@ -182,10 +228,18 @@ struct ConsoleEntry: Identifiable {
     }
     func updateSettings(_ change:(inout Workspace)->Void) {
         guard !manualControlsLocked else { return }
-        let before=try? fingerprint(workspace.programs.map(\.saved)+workspace.deletedPrograms.map(\.saved))
+        let before=workspace.programsRevision
         change(&workspace)
-        if before != (try? fingerprint(workspace.programs.map(\.saved)+workspace.deletedPrograms.map(\.saved))) { undoHistory=[];redoHistory=[] }
+        if before != workspace.programsRevision {
+            if !undoHistory.isEmpty { undoHistory=[] }
+            if !redoHistory.isEmpty { redoHistory=[] }
+        }
         invalidateCompilation();scheduleSave()
+    }
+    func rememberPositionSelection(_ selection:PositionSettingsSelection) {
+        guard !manualControlsLocked else { return }
+        workspace.rememberPositionSettingsSelection(selection)
+        scheduleSave()
     }
     func matchManualTableToProgram() {
         guard let id=program?.worktableID,manualControlTables.contains(where:{ $0.integer("id")==id }) else { return }
@@ -202,7 +256,10 @@ struct ConsoleEntry: Identifiable {
         workspace.manualControls=settings;scheduleSave()
     }
     func manualLiquidRaw(_ event:Int)->JSONObject {
-        manualControls.liquidRaw(event:event,workspace:workspace)
+        if let draft=manualDisplayDrafts[event] { return draft }
+        let draft=manualControls.liquidRaw(event:event,workspace:workspace)
+        manualDisplayDrafts[event]=draft
+        return draft
     }
     func setManualLiquidRaw(_ event:Int,raw:JSONObject) {
         guard !manualControlsLocked,[3,4,5].contains(event) else { return }
@@ -302,7 +359,8 @@ struct ConsoleEntry: Identifiable {
     }
     func mutate(_ change: (inout Program) -> Void) {
         guard !programEditingLocked,let i=workspace.programs.firstIndex(where: { $0.id == selection }) else { return }
-        undoHistory.append(workspace.programs[i]);if undoHistory.count>100 { undoHistory.removeFirst() };redoHistory=[]
+        undoHistory.append(workspace.programs[i]);if undoHistory.count>100 { undoHistory.removeFirst() }
+        if !redoHistory.isEmpty { redoHistory=[] }
         change(&workspace.programs[i]);invalidateCompilation();scheduleSave()
     }
     func undoEdit() {
@@ -315,7 +373,7 @@ struct ConsoleEntry: Identifiable {
     }
     private func finishHistoryEdit() {
         let valid=Set(program?.steps.map(\.id) ?? [])
-        selectedSteps.formIntersection(valid)
+        stepSelection.ids.formIntersection(valid)
         if !valid.contains(selectedStep ?? "") { selectStep(program?.steps.first?.id) }
         invalidateCompilation();scheduleSave()
     }
@@ -424,7 +482,8 @@ struct ConsoleEntry: Identifiable {
         mutate { $0.insert(added,after:after) };selectStep(added.id)
     }
     func duplicateStep() {
-        let last=program?.steps.lastIndex { chosenStepIDs.contains($0.id) }
+        let selected=chosenStepIDs
+        let last=program?.steps.lastIndex { selected.contains($0.id) }
         _=copySelectedSteps(copies:1,afterIndex:last.map { $0+1 } ?? 0)
     }
     func ungroupLoop() {
