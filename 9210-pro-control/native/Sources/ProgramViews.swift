@@ -73,7 +73,7 @@ struct ProgramView:View {
                         Button("编辑循环内步骤…") { model.showLoopEditor=true }
                         Button("解组为普通步骤") { model.ungroupLoop() }
                     } else {
-                        StepFields(raw:Binding(get:{ model.selectedRaw },set:{ model.selectedRaw=$0 }),plates:model.plateList,liquids:model.workspace.tables["LiquidParameters"] as? [JSONObject] ?? [],range:model.program?.range ?? 20)
+                        StepFields(raw:Binding(get:{ model.selectedRaw },set:{ model.selectedRaw=$0 }),plates:model.plateList,liquids:model.workspace.tables["LiquidParameters"] as? [JSONObject] ?? [],range:model.programHeadRange)
                             .id(step.id)
                     }
                     Divider().padding(.top,4)

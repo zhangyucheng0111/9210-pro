@@ -4,7 +4,14 @@
 
 双击 **[Start_Mac.command](Start_Mac.command)**，或打开 **[9210 Pro Control.app](Mac/9210%20Pro%20Control.app)**。默认进入模拟模式；模拟运行生成指令和记录，供检查步骤、参数与顺序。实机动作需要切换到设备模式并连接工作站。
 
-当前主应用为 **v1.0.2，构建 39**。程序和手动操作的排液、混匀步骤可在「辅助功能 → 吹样」下独立设置吹样前上抬距离和等待时间。排液或混匀完成后按需上抬，到位后计时，再吹样。上抬使用通用 Z 轴速度，两个字段均为 0 时沿用原动作顺序。[v1.0.2 发布说明](https://github.com/zhangyucheng0111/9210-pro/releases/tag/v1.0.2)
+当前主应用为 **v1.0.3，构建 40**。[v1.0.3 发布说明](https://github.com/zhangyucheng0111/9210-pro/releases/tag/v1.0.3)
+
+- 「液体」移至参数区右下角。在「添加辅助功能」中选择「混匀后吸液」即可编辑吸液量和补偿。已有非零值的步骤会自动显示这组参数。吹样前上抬和等待集中在「吹样」组内。
+- 程序、循环和手动操作新增「吹样」时，20 µL 台面默认填入 1 µL，1000 µL 台面默认填入 50 µL。已有吹样量保持原值。
+- 在程序或循环中紧接吸液或分段下降吸液新增排液，默认沿用上一步的有效吸液体积。体积只在创建时复制，之后可分别修改。
+- 进入「手动操作」时自动选中当前程序的台面，之后可单独切换。各台面的手动移液草稿分别保存。
+
+v1.0.2 支持在程序和手动操作的排液、混匀步骤中，通过「辅助功能 → 吹样」独立设置吹样前上抬距离和等待时间。排液或混匀完成后按需上抬，到位后计时，再吹样。上抬使用通用 Z 轴速度，两个字段均为 0 时沿用原动作顺序。[v1.0.2 发布说明](https://github.com/zhangyucheng0111/9210-pro/releases/tag/v1.0.2)
 
 v1.0.1 在程序侧栏左下角 `…` 加入程序 JSON 导入和导出，支持单个程序、多选和整个文件夹。右键可复制、删除和导出所选程序。步骤表支持用 ⌘C／⌘V 复制粘贴所选步骤，按 ⌘Z 撤销整批粘贴。[v1.0.1 发布说明](https://github.com/zhangyucheng0111/9210-pro/releases/tag/v1.0.1)
 
@@ -28,7 +35,7 @@ v0.8.6 已将确认的浅色原生设计正式采用到主应用，旧版及预�
 
 v0.8.5 的零体积与混匀后置空气字段修复继续保留；20／1000µL量程的模拟指令量值检查见 [历史量值验证](mac-review-20261115/UPDATE_0.8.5.md)。模拟核对软件路径与指令换算，实际液量精度仍需实机测量。
 
-分发包最低支持 macOS 14，按芯片下载对应的 ZIP。包内含独立应用和迁移说明。安装包未经过 Apple 公证，Intel 和 macOS 14／15 尚未进行界面实测。自定义程序和本机参数可通过工作区 JSON 迁移。[Apple 芯片版](https://github.com/zhangyucheng0111/9210-pro/releases/download/v1.0.2/9210-Pro-Control-1.0.2-Mac-AppleSilicon.zip) · [Intel 版](https://github.com/zhangyucheng0111/9210-pro/releases/download/v1.0.2/9210-Pro-Control-1.0.2-Mac-Intel.zip) · [SHA-256 校验文件](https://github.com/zhangyucheng0111/9210-pro/releases/tag/v1.0.2)
+分发包最低支持 macOS 14，按芯片下载对应的 ZIP。包内含独立应用和迁移说明。安装包未经过 Apple 公证，Intel 和 macOS 14／15 尚未进行界面实测。自定义程序和本机参数可通过工作区 JSON 迁移。[Apple 芯片版](https://github.com/zhangyucheng0111/9210-pro/releases/download/v1.0.3/9210-Pro-Control-1.0.3-Mac-AppleSilicon.zip) · [Intel 版](https://github.com/zhangyucheng0111/9210-pro/releases/download/v1.0.3/9210-Pro-Control-1.0.3-Mac-Intel.zip) · [SHA-256 校验文件](https://github.com/zhangyucheng0111/9210-pro/releases/tag/v1.0.3)
 
 v0.6.1已通过arm64构建、签名及[独立界面验收](9210-pro-control/native/Tests/ui-verification-0.6.1.json)。当时核查界面功能、参数计算、最终发送字节与执行回执的对应关系：核心7,838项、速度2,858项、指令240项及模型126项通过；原169个动作全部可编译，121条历史指令精确匹配保留。详见 [v0.6.1更新说明](mac-review-20261115/UPDATE_0.6.1.md)。
 

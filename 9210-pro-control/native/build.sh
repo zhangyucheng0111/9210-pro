@@ -21,8 +21,8 @@ cat > "$OUTPUT/Contents/Info.plist" <<'PLIST'
 <key>CFBundleDisplayName</key><string>9210 Pro Control</string>
 <key>CFBundleExecutable</key><string>9210ProControl</string>
 <key>CFBundlePackageType</key><string>APPL</string>
-<key>CFBundleShortVersionString</key><string>1.0.2</string>
-<key>CFBundleVersion</key><string>39</string>
+<key>CFBundleShortVersionString</key><string>1.0.3</string>
+<key>CFBundleVersion</key><string>40</string>
 <key>LSMinimumSystemVersion</key><string>14.0</string>
 <key>NSPrincipalClass</key><string>NSApplication</string>
 <key>NSHighResolutionCapable</key><true/>

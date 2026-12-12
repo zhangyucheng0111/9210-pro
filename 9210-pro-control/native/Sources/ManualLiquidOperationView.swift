@@ -16,6 +16,7 @@ struct ManualLiquidOperationView:View {
             preview
             Divider()
             StepFields(raw:raw,plates:plates,liquids:model.workspace.tables["LiquidParameters"] as? [JSONObject] ?? [],range:range ?? 20,motionContext:"手动",wellGridMaxWidth:460)
+                .id(model.manualControls.tableID)
                 .disabled(model.manualControlsLocked)
         }.frame(maxWidth:640,alignment:.leading).frame(maxWidth:.infinity,alignment:.leading)
     }

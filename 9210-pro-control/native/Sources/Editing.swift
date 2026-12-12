@@ -13,6 +13,18 @@ extension Step {
             "start_z":"","end_z":"","segments":20,"z_speed":1,"z_acc":1,"p_speed":1,"p_acc":1,"pause_ms":200
         ],sourceIndex:-1)
     }
+    static func newAction(_ event:Int,after previous:Step?,range:Int,plate:Int=2)->Step {
+        var added=blank(event,plate:plate)
+        if event==9,range==1000 { added.raw["p_speed"]=7 }
+        if event==4,let previous,[3,9].contains(previous.event),
+           NumericRule.decimal(min:Double.leastNonzeroMagnitude,max:Double(range)).isValid(previous.raw.text("dose")) {
+            added.raw["dose"]=previous.raw["dose"]
+        }
+        return added
+    }
+    static func defaultAuxiliaryDose(_ id:Int,range:Int)->String {
+        id==4 && range==1000 ? "50" : "1"
+    }
     func copied() -> Step { Step(id:UUID().uuidString,raw:raw,sourceIndex:sourceIndex) }
 }
 

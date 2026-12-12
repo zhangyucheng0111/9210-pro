@@ -60,6 +60,10 @@ struct ConsoleEntry: Identifiable {
     private var run: JSONObject?
     private var runFile: URL?
     var program: Program? { workspace.programs.first { $0.id == selection } }
+    var programHeadRange:Int {
+        guard let program else { return 20 }
+        return (try? workspace.resolvedTableHeadRange(program.worktableID)) ?? program.range
+    }
     var step: Step? { program?.steps.first { $0.id == selectedStep } }
     var chosenStepIDs:Set<String> {
         let valid=Set(program?.steps.map(\.id) ?? [])
@@ -182,6 +186,10 @@ struct ConsoleEntry: Identifiable {
         change(&workspace)
         if before != (try? fingerprint(workspace.programs.map(\.saved)+workspace.deletedPrograms.map(\.saved))) { undoHistory=[];redoHistory=[] }
         invalidateCompilation();scheduleSave()
+    }
+    func matchManualTableToProgram() {
+        guard let id=program?.worktableID,manualControlTables.contains(where:{ $0.integer("id")==id }) else { return }
+        setManualTable(id)
     }
     func setManualTable(_ id:Int) {
         guard !manualControlsLocked else { return }
@@ -409,9 +417,9 @@ struct ConsoleEntry: Identifiable {
         catch { self.error=error.localizedDescription }
     }
     func addStep(_ event: Int) {
-        guard !programEditingLocked else { return }
-        var added=Step.blank(event,plate:step?.plate ?? 2)
-        if event==9,program?.range==1000 { added.raw["p_speed"]=7 }
+        guard !programEditingLocked,let program else { return }
+        let selected=step
+        let added=Step.newAction(event,after:selected ?? program.steps.last,range:programHeadRange,plate:selected?.plate ?? 2)
         let after=selectedStep
         mutate { $0.insert(added,after:after) };selectStep(added.id)
     }

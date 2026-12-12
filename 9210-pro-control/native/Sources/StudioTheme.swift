@@ -63,6 +63,10 @@ struct ContextSaveControls:View {
 }
 
 extension View {
+    func studioLiquidPicker()->some View {
+        self.font(StudioTypography.metadata).controlSize(.small)
+            .frame(maxWidth:160,alignment:.trailing).frame(maxWidth:.infinity,alignment:.trailing)
+    }
     func studioInput(width:CGFloat?=nil)->some View {
         modifier(StudioInputModifier(width:width))
     }

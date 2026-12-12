@@ -4,6 +4,7 @@ struct MainView: View {
     @ObservedObject var model:AppModel
     @ObservedObject var bluetooth:BluetoothController
     @State private var tab=0
+    @State private var pendingManualTableSync=false
     init(model:AppModel) { self.model=model;self.bluetooth=model.bluetooth }
     var body:some View {
         VStack(spacing:0) {
@@ -31,7 +32,17 @@ struct MainView: View {
                 SpeedSettingsView(model:model).disabled(model.manualBusy || model.isStopping).tabItem { Text("速度 / 设备参数") }.tag(2)
                 LibrarySettingsView(model:model).disabled(model.manualBusy || model.isStopping).tabItem { Text("液体 / 耗材") }.tag(3)
                 CommunicationView(model:model,bluetooth:bluetooth).tabItem { Text("通信记录") }.tag(4)
-            }.padding(0)
+            }
+            .onChange(of:tab) { _,page in
+                pendingManualTableSync = page==5 && model.manualControlsLocked
+                if page==5 && !pendingManualTableSync { model.matchManualTableToProgram() }
+            }
+            .onChange(of:model.manualControlsLocked) { _,locked in
+                if !locked && tab==5 && pendingManualTableSync {
+                    pendingManualTableSync=false
+                    model.matchManualTableToProgram()
+                }
+            }
             Divider()
             HStack {
                 HStack(spacing:7) {

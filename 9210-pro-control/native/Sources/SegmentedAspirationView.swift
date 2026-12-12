@@ -101,16 +101,10 @@ struct SegmentedAspirationView:View {
                 }
                 Divider()
                 section("吸液设置") {
-                    VStack(alignment:.leading,spacing:8) {
-                        HStack(spacing:24) {
-                            parameter("总吸液量",text:$volume,unit:"µL")
-                            Text(range>0 ? "\(range) µL 移液头 · 随板位组合" : "请先在底板中设置组合移液头")
-                                .font(StudioTypography.caption).foregroundStyle(.secondary)
-                        }
-                        Picker("液体",selection:$liquidID) {
-                            if !liquidIDs.contains(liquidID) { Text("请选择液体").tag(liquidID) }
-                            ForEach(liquidIDs,id:\.self) { id in Text(liquidName(id)).tag(id) }
-                        }.frame(maxWidth:440)
+                    HStack(spacing:24) {
+                        parameter("总吸液量",text:$volume,unit:"µL")
+                        Text(range>0 ? "\(range) µL 移液头 · 随板位组合" : "请先在底板中设置组合移液头")
+                            .font(StudioTypography.caption).foregroundStyle(.secondary)
                     }.disabled(model.manualControlsLocked)
                 }
                 Divider()
@@ -145,6 +139,10 @@ struct SegmentedAspirationView:View {
                         }
                     }
                 }
+                Picker("液体",selection:$liquidID) {
+                    if !liquidIDs.contains(liquidID) { Text("请选择液体").tag(liquidID) }
+                    ForEach(liquidIDs,id:\.self) { id in Text(liquidName(id)).tag(id) }
+                }.studioLiquidPicker().disabled(model.manualControlsLocked)
                 Divider()
                 section("执行") {
                     VStack(alignment:.leading,spacing:8) {

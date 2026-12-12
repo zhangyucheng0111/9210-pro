@@ -33,6 +33,7 @@ struct NewProgramSheet: View {
 // The main inspector and the loop editor expose the same step parameters.
 struct StepFields: View {
     @Binding var raw:JSONObject
+    @State private var editingPostMix=false
     let plates:[JSONObject]
     let liquids:[JSONObject]
     var range:Int=20
@@ -48,7 +49,6 @@ struct StepFields: View {
                     if event == 5 {
                         field("混匀次数","mix_times",unit:"次")
                     }
-                    if event != 5 { liquidPicker }
                 }
             }
             if [3,4,5].contains(event) {
@@ -114,6 +114,9 @@ struct StepFields: View {
                         if event == 5 {
                             Text("混匀后实际吸液量为体积加补偿；合计不大于 0 时不吸液。")
                         }
+                        if raw.array("auxiliary_functions").contains(where:{ $0.integer("id")==4 }) {
+                            Text("吹样前先上抬，到位后再等待。上抬和等待可分别设为 0，跳过对应动作。")
+                        }
                         if [3,4,5].contains(event) {
                             Text(event == 5 ? "混匀后吸液沿用吸液档；X/Y/Z 移动使用\(motionContext)通用速度。" : "此处调整液体吸排速度；X/Y/Z 移动使用\(motionContext)通用速度。")
                         }
@@ -129,6 +132,7 @@ struct StepFields: View {
                     field("抬升高度","raise_height",unit:"mm")
                 }
             }
+            if [3,4,5,9].contains(event) { liquidPicker }
         }.font(StudioTypography.body)
     }
     private var auxiliaryFields:some View {
@@ -138,49 +142,105 @@ struct StepFields: View {
                 Text("辅助功能").font(.system(size:13,weight:.semibold))
                 Spacer(minLength:8)
                 Menu {
+                    if canAddPostMix {
+                        Button("混匀后吸液") { editingPostMix=true }
+                    }
                     ForEach(availableAuxiliaryIDs,id:\.self) { id in
                         Button(auxiliaryNames[id] ?? "辅助功能") { addAuxiliary(id) }
                     }
                 } label:{ Label("添加辅助功能",systemImage:"plus") }
-                    .controlSize(.small).fixedSize().disabled(availableAuxiliaryIDs.isEmpty)
+                    .controlSize(.small).fixedSize().disabled(!canAddPostMix && availableAuxiliaryIDs.isEmpty)
             }
-            if event == 5 {
-                VStack(alignment:.leading,spacing:8) {
-                    liquidPicker
-                    field("混匀后吸液","dose_after_mix",unit:"µL")
-                    field("混匀后吸液补偿","compensate",unit:"µL")
+            if showsPostMix {
+                auxiliaryGroup("混匀后吸液",remove:removePostMix) {
+                    auxiliaryValue("混匀后吸液",text:postMixBinding("dose_after_mix"),rule:fieldRule("dose_after_mix"),unit:"µL")
+                } details:{
+                    auxiliaryDetails {
+                        auxiliaryDetail("吸液补偿",label:"混匀后吸液补偿",text:postMixBinding("compensate"),rule:fieldRule("compensate"),unit:"µL")
+                    }
                 }
             }
-            ForEach(Array(raw.array("auxiliary_functions").enumerated()),id:\.offset) { index,a in
-                HStack(spacing:8) {
-                    Text(auxiliaryName(a)).fixedSize(horizontal:false,vertical:true)
-                    Spacer(minLength:8)
-                    if (1...4).contains(a.integer("id")) {
-                        ValidatedNumericField("参数",text:auxiliaryDoseBinding(index),rule:auxiliaryParameterRule(a.integer("id")))
-                            .multilineTextAlignment(.trailing).monospacedDigit().frame(width:96)
-                            .accessibilityLabel(auxiliaryName(a))
-                        Text(a.integer("id")==1 ? "秒" : "µL").foregroundStyle(.secondary).frame(width:26,alignment:.leading)
+            ForEach(Array(raw.array("auxiliary_functions").enumerated()),id:\.offset) { index,row in
+                let id=row.integer("id")
+                auxiliaryGroup(auxiliaryName(row),remove:{ removeAuxiliary(index) }) {
+                    if (1...4).contains(id) {
+                        auxiliaryValue(auxiliaryName(row),text:auxiliaryDoseBinding(index),rule:auxiliaryParameterRule(id),unit:id==1 ? "秒" : "µL")
                     } else {
                         Text("使用台面预设").foregroundStyle(.secondary)
                     }
-                    Button { removeAuxiliary(index) } label:{ Image(systemName:"minus.circle").frame(width:24,height:24) }
-                        .buttonStyle(.borderless).help("移除"+auxiliaryName(a)).accessibilityLabel("移除"+auxiliaryName(a))
-                }.font(StudioTypography.body).foregroundStyle(.primary).studioParameterRow()
-                if a.integer("id")==4 {
-                    blowoutTimingField("吹样前上抬",index:index,key:DeferredBlowout.liftKey,unit:"mm")
-                    blowoutTimingField("吹样前等待",index:index,key:DeferredBlowout.waitKey,unit:"秒",maximum:DeferredBlowout.maximumWait)
-                    Text("排液或混匀后上抬，到位后开始计时，等完再吹样。两项可独立设为 0。")
-                        .font(StudioTypography.caption).foregroundStyle(.secondary)
+                } details:{
+                    if id==4 {
+                        auxiliaryDetails {
+                            auxiliaryDetail("吹样前上抬",text:auxiliaryDoseBinding(index,key:DeferredBlowout.liftKey),rule:.decimal(min:0,allowEmpty:true),unit:"mm")
+                            auxiliaryDetail("吹样前等待",text:auxiliaryDoseBinding(index,key:DeferredBlowout.waitKey),rule:.decimal(min:0,max:DeferredBlowout.maximumWait,allowEmpty:true),unit:"秒")
+                        }
+                    }
                 }
             }
             if raw.array("auxiliary_functions").filter({ (6...9).contains($0.integer("id")) }).count>1 {
                 Text("靠壁／贴壁只能保留一种，请移除冲突项或重新选择。")
                     .font(StudioTypography.caption).foregroundStyle(.red)
             }
-            if raw.array("auxiliary_functions").isEmpty {
+            if !showsPostMix && raw.array("auxiliary_functions").isEmpty {
                 Text("尚未添加辅助功能").font(StudioTypography.caption).foregroundStyle(.secondary)
             }
         }.frame(maxWidth:.infinity,alignment:.leading)
+    }
+    private var hasPostMixValues:Bool {
+        ["dose_after_mix","compensate"].contains { key in
+            fieldRule(key).value(raw.text(key,"0")) != 0
+        }
+    }
+    private var showsPostMix:Bool { event==5 && (editingPostMix || hasPostMixValues) }
+    private var canAddPostMix:Bool { event==5 && !showsPostMix }
+    private func postMixBinding(_ key:String)->Binding<String> {
+        Binding(get:{ raw.text(key,"0") },set:{ value in
+            editingPostMix=true
+            raw[key]=value
+        })
+    }
+    private func removePostMix() {
+        editingPostMix=false
+        guard event==5,hasPostMixValues else { return }
+        var next=raw
+        next["dose_after_mix"]="0"
+        next["compensate"]="0"
+        raw=next
+    }
+    private func auxiliaryGroup<Value:View,Details:View>(_ title:String,remove:@escaping ()->Void,
+        @ViewBuilder value:()->Value,@ViewBuilder details:()->Details)->some View {
+        VStack(alignment:.leading,spacing:8) {
+            HStack(spacing:8) {
+                Text(title).font(StudioTypography.row).fixedSize(horizontal:false,vertical:true)
+                Spacer(minLength:0)
+                value()
+                Button(action:remove) { Image(systemName:"minus.circle").frame(width:24,height:24) }
+                    .buttonStyle(.borderless).help("移除"+title).accessibilityLabel("移除"+title)
+            }
+            details()
+        }.studioParameterRow()
+    }
+    private func auxiliaryDetails<Content:View>(@ViewBuilder content:()->Content)->some View {
+        Group {
+            Divider()
+            VStack(alignment:.leading,spacing:6,content:content)
+                .padding(.leading,16).padding(.trailing,32)
+        }
+    }
+    private func auxiliaryDetail(_ title:String,label:String?=nil,text:Binding<String>,rule:NumericRule,unit:String)->some View {
+        HStack(spacing:8) {
+            Text(title).font(StudioTypography.metadata).foregroundStyle(Color.primary.opacity(0.7))
+            Spacer(minLength:0)
+            auxiliaryValue(label ?? title,text:text,rule:rule,unit:unit)
+        }
+    }
+    private func auxiliaryValue(_ label:String,text:Binding<String>,rule:NumericRule,unit:String)->some View {
+        HStack(spacing:8) {
+            ValidatedNumericField("0",text:text,rule:rule)
+                .multilineTextAlignment(.trailing).monospacedDigit().frame(width:96)
+                .accessibilityLabel(label)
+            Text(unit).foregroundStyle(Color.primary.opacity(0.7)).frame(width:26,alignment:.leading)
+        }
     }
     private var auxiliaryNames:[Int:String] { [1:"悬停",2:"前吸空气",3:"后吸空气",4:"吹样",5:"完成后抬升",6:"靠左壁",7:"靠右壁",8:"贴左壁",9:"贴右壁"] }
     private var auxiliaryCodes:[Int:String] { [1:"Hover",2:"Front_Suction_Volume",3:"Rear_Suction_Volume",4:"Blow_Sample",5:"Gradient",6:"AgainstXLeft",7:"AgainstXRight",8:"AdherentXLeft",9:"AdherentXRight"] }
@@ -201,21 +261,11 @@ struct StepFields: View {
             raw["auxiliary_functions"]=rows
         })
     }
-    private func blowoutTimingField(_ title:String,index:Int,key:String,unit:String,maximum:Double?=nil)->some View {
-        HStack(spacing:8) {
-            Text(title)
-            Spacer(minLength:8)
-            ValidatedNumericField("0",text:auxiliaryDoseBinding(index,key:key),rule:.decimal(min:0,max:maximum,allowEmpty:true))
-                .multilineTextAlignment(.trailing).monospacedDigit().frame(width:96)
-                .accessibilityLabel(title)
-            Text(unit).foregroundStyle(.secondary).frame(width:26,alignment:.leading)
-        }.studioParameterRow()
-    }
     private func addAuxiliary(_ id:Int) {
         guard availableAuxiliaryIDs.contains(id) else { return }
         var rows=raw.array("auxiliary_functions")
         if (6...9).contains(id) { rows.removeAll { (6...9).contains($0.integer("id")) } }
-        rows.append(["id":id,"assistEvent":auxiliaryCodes[id] ?? "","auxiliary_functions":auxiliaryNames[id] ?? "","mDose":"1"])
+        rows.append(["id":id,"assistEvent":auxiliaryCodes[id] ?? "","auxiliary_functions":auxiliaryNames[id] ?? "","mDose":Step.defaultAuxiliaryDose(id,range:range)])
         raw["auxiliary_functions"]=rows
     }
     private func removeAuxiliary(_ index:Int) {
@@ -228,7 +278,7 @@ struct StepFields: View {
         Picker("液体",selection:Binding(get:{ raw.integer("liquid_id",1) },set:{ id in
             var next=raw;next["liquid_id"]=id;next["liquid_type"]=liquids.first { $0.integer("liquid_id") == id }?.text("liquid_type") ?? "";raw=next
         })) { ForEach(liquids,id:\.liquidID) { l in Text(l.text("liquid_type")).tag(l.integer("liquid_id")) } }
-            .studioParameterRow()
+            .studioLiquidPicker()
     }
     private func auxiliaryName(_ row:JSONObject)->String { auxiliaryNames[row.integer("id")] ?? row.text("auxiliary_functions","辅助功能") }
     @ViewBuilder private func section<Content:View>(_ title:String,separated:Bool=true,@ViewBuilder content:()->Content)->some View {
@@ -272,6 +322,7 @@ extension Dictionary where Key==String,Value==Any {
 
 struct AuxiliaryEditor: View {
     let event:Int
+    let range:Int
     let initial:[JSONObject]
     let onSave:([JSONObject])->Void
     let onCancel:()->Void
@@ -308,7 +359,7 @@ struct AuxiliaryEditor: View {
                 Picker("添加",selection:$selected) { ForEach(options,id:\.self) { id in Text(names[id] ?? "").tag(id) } }.frame(width:240)
                 Button("添加") {
                     if (6...9).contains(selected) { rows.removeAll { (6...9).contains($0.integer("id")) } }
-                    if !rows.contains(where:{ $0.integer("id")==selected }) { rows.append(["id":selected,"assistEvent":codes[selected] ?? "","auxiliary_functions":names[selected] ?? "","mDose":"1"]) }
+                    if !rows.contains(where:{ $0.integer("id")==selected }) { rows.append(["id":selected,"assistEvent":codes[selected] ?? "","auxiliary_functions":names[selected] ?? "","mDose":Step.defaultAuxiliaryDose(selected,range:range)]) }
                 }
             }
             Divider()
@@ -326,6 +377,12 @@ struct LoopEditorSheet: View {
     var count:Int? { NumericRule.integer(min:1,max:1000).intValue(countText) }
     var canSave:Bool { guard let count=count else { return false };return !children.isEmpty && children.count<=10000/count }
     var selectedIndex:Int? { children.firstIndex { $0.id == selection } }
+    private func addStep(_ event:Int) {
+        let index=selectedIndex.map { $0+1 } ?? children.count
+        let added=Step.newAction(event,after:index>0 ? children[index-1] : nil,range:model.programHeadRange)
+        children.insert(added,at:index)
+        selection=added.id
+    }
     var body: some View {
         VStack(alignment:.leading,spacing:16) {
             HStack {
@@ -335,7 +392,7 @@ struct LoopEditorSheet: View {
             Text("循环内可增删动作、修改参数和调整顺序。每轮按相同参数执行。").font(.system(size:12)).foregroundStyle(Style.muted)
             HSplitView {
                 VStack(alignment:.leading,spacing:12) {
-                    Menu("添加动作") { ForEach([1,2,3,4,5,6,7,9],id:\.self) { type in Button(Step.actionNames[type]!) { var s=Step.blank(type);if type==9,model.program?.range==1000 { s.raw["p_speed"]=7 };children.insert(s,at:selectedIndex.map { $0+1 } ?? children.count);selection=s.id } } }
+                    Menu("添加动作") { ForEach([1,2,3,4,5,6,7,9],id:\.self) { type in Button(Step.actionNames[type]!) { addStep(type) } } }
                     List(selection:$selection) {
                         ForEach(Array(children.enumerated()),id:\.element.id) { i,s in
                             VStack(alignment:.leading,spacing:5) { Text("\(i+1). \(s.name)");Text(s.event == 7 ? s.detail : "\(s.detail) · \(s.displayDose)").font(.system(size:11)).foregroundStyle(Style.muted) }.padding(.vertical,4).tag(s.id)
@@ -353,7 +410,8 @@ struct LoopEditorSheet: View {
                     if let i=selectedIndex {
                         VStack(alignment:.leading,spacing:18) {
                             Text(children[i].name).font(.headline)
-                            StepFields(raw:Binding(get:{ children.indices.contains(i) ? children[i].raw : [:] },set:{ if children.indices.contains(i) { children[i].raw=$0 } }),plates:model.plateList,liquids:model.workspace.tables["LiquidParameters"] as? [JSONObject] ?? [],range:model.program?.range ?? 20)
+                            StepFields(raw:Binding(get:{ children.indices.contains(i) ? children[i].raw : [:] },set:{ if children.indices.contains(i) { children[i].raw=$0 } }),plates:model.plateList,liquids:model.workspace.tables["LiquidParameters"] as? [JSONObject] ?? [],range:model.programHeadRange)
+                                .id(children[i].id)
                         }.padding(12)
                     } else { Text("选择一个动作编辑参数").foregroundStyle(Style.muted).padding() }
                 }.frame(minWidth:320)

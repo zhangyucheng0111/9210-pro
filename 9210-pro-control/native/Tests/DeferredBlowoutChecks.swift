@@ -63,6 +63,55 @@ import Foundation
         let manual=try record(in:model.dataDirectory.appendingPathComponent("manual-actions"))
         precondition(manual.text("state")=="complete" && manual.object("response").array("phases").count==3)
         print("Compiler, sequencer, whole-program simulation and manual simulation passed")
+        try checkEditorDefaults(model)
+    }
+
+    @MainActor static func checkEditorDefaults(_ model:AppModel) throws {
+        precondition(Step.defaultAuxiliaryDose(4,range:20)=="1")
+        precondition(Step.defaultAuxiliaryDose(4,range:1000)=="50")
+        precondition(Step.defaultAuxiliaryDose(1,range:1000)=="1")
+        var aspirate=Step.blank(3,plate:3)
+        aspirate.raw["dose"]="12.50"
+        aspirate.raw["auxiliary_functions"]=[["id":1,"mDose":"2"]]
+        var program=Program.blank(table:8)
+        program.steps=[aspirate,Step.blank(7)]
+        model.workspace.programs.append(program)
+        model.select(program.id)
+        model.addStep(4)
+        let inserted=try require(model.step)
+        precondition(model.program?.steps[1].id==inserted.id && inserted.raw.text("dose")=="12.50")
+        precondition(inserted.raw.array("auxiliary_functions").isEmpty && inserted.plate==3)
+        model.undoEdit()
+        precondition(model.program?.steps.count==2)
+        model.redoEdit()
+        precondition(model.program?.steps[1].raw.text("dose")=="12.50")
+        model.selectStep(nil)
+        model.addStep(4)
+        precondition(model.step?.dose==1)
+        for invalid in ["","-","0","21","nan"] {
+            aspirate.raw["dose"]=invalid
+            precondition(Step.newAction(4,after:aspirate,range:20).dose==1)
+        }
+        var segmented=Step.blank(9)
+        segmented.raw["dose"]=375.25
+        precondition(Step.newAction(4,after:segmented,range:1000).dose==375.25)
+        precondition(Step.newAction(5,after:segmented,range:1000).dose==1)
+
+        let other=try require(model.manualControlTables.first { $0.integer("id") != 8 }?.integer("id"))
+        try model.workspace.setTableHeadRange(other,range:1000)
+        let original=ManualLiquidDraft(raw:model.manualLiquidRaw(4))
+        let speeds=model.manualMotionSpeeds
+        model.setProgramTable(other)
+        model.matchManualTableToProgram()
+        precondition(model.programHeadRange==1000 && model.manualControls.tableID==other)
+        model.setManualTable(8)
+        precondition(model.program?.worktableID==other && ManualLiquidDraft(raw:model.manualLiquidRaw(4))==original)
+        model.matchManualTableToProgram()
+        precondition(model.manualControls.tableID==other && model.manualMotionSpeeds==speeds)
+        model.selection=nil
+        model.matchManualTableToProgram()
+        precondition(model.manualControls.tableID==other)
+        print("Editor defaults, insertion, undo/redo and manual table switching passed")
     }
 
     static func step(_ event:Int,lift:String?=nil,wait:String?=nil)->Step {
