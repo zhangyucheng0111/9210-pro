@@ -16,7 +16,10 @@ struct ConsoleEntry: Identifiable {
 }
 @MainActor final class AppModel: ObservableObject {
     @Published var workspace:Workspace {
-        didSet { manualDisplayDrafts.removeAll(keepingCapacity:true) }
+        didSet {
+            manualDisplayDrafts.removeAll(keepingCapacity:true)
+            if oldValue.manualControls?.tableID != workspace.manualControls?.tableID { manualLiftZ=nil }
+        }
     }
     private var manualDisplayDrafts:[Int:JSONObject]=[:]
     @Published private(set) var workspaceIdentity=UUID()
@@ -27,18 +30,20 @@ struct ConsoleEntry: Identifiable {
     @Published var compiled: [CompiledStep] = []
     @Published var compileError: String?
     @Published var error: String?
-    @Published var mode = "simulation"
-    @Published var isRunning = false { didSet { if isRunning { dismissResetCompletion() } } }
+    private var manualLiftZ:Int?
+    @Published var mode = "simulation" { didSet { manualLiftZ=nil } }
+    @Published var isRunning = false { didSet { if isRunning { manualLiftZ=nil;dismissResetCompletion() } } }
     @Published private(set) var isRunningSingleStep=false
     @Published private(set) var isResetting=false
     @Published private var runningCompiled:[CompiledStep]=[]
-    @Published private(set) var manualBusy=false { didSet { if manualBusy { dismissResetCompletion() } } }
+    @Published private(set) var manualBusy=false { didSet { if manualBusy { manualLiftZ=nil;dismissResetCompletion() } } }
     @Published private(set) var isStopping=false { didSet { if isStopping { dismissResetCompletion() } } }
     @Published private(set) var resetCompletionID:UUID?
     @Published private(set) var manualStatus=""
     @Published private(set) var manualFault:String?
     @Published private(set) var simulatedPositions:[Int32]=[0,0,0,0]
-    @Published var paused = false
+    private var waitPauses=StationTiming.Pauses()
+    @Published var paused = false { didSet { waitPauses.setPaused(paused) } }
     @Published var phase = "准备就绪"
     @Published var currentIndex = -1
     @Published var progress = 0.0
@@ -108,8 +113,15 @@ struct ConsoleEntry: Identifiable {
     }
     var manualControlTables:[JSONObject] { (workspace.tables["WorkTable"] as? [JSONObject] ?? []).filter { $0.integer("Model")==1 } }
     var manualControlsLocked:Bool { isRunning || manualBusy || isStopping || bluetooth.busy }
-    // Execution stays exclusive; reset and one selected step permit program edits.
-    var programEditingLocked:Bool { manualControlsLocked && !isRunningSingleStep && !isResetting }
+    var runningProgramID:String? { isRunning ? run?.object("program").text("id") : nil }
+    var viewingRunningProgram:Bool { isRunning && selection==runningProgramID }
+    var programLibraryLocked:Bool { isRunning || (manualControlsLocked && !isResetting) }
+    var programNavigationLocked:Bool { isStopping || (!isRunning && programLibraryLocked) }
+    var programEditingLocked:Bool {
+        guard isRunning else { return programNavigationLocked }
+        guard let runningProgramID else { return true }
+        return isStopping || selection==runningProgramID
+    }
     var canReset:Bool { !manualControlsLocked && (mode=="simulation" || bluetooth.ready) }
     var plateList: [JSONObject] { program.map { workspace.worktable($0.worktableID).array("WorkTablets") } ?? [] }
     var canUndo: Bool { !programEditingLocked && !undoHistory.isEmpty }
@@ -173,15 +185,23 @@ struct ConsoleEntry: Identifiable {
         catch { compiled=[];compileError=error.localizedDescription }
         currentIndex = -1;progress=0
     }
-    func select(_ id: String) { guard !programEditingLocked else { return };selection=id;selectStep(program?.steps.first?.id);undoHistory=[];redoHistory=[];invalidateCompilation();scheduleSave() }
+    func select(_ id: String) {
+        guard !programNavigationLocked,workspace.programs.contains(where:{ $0.id==id }) else { return }
+        selection=id;selectStep(program?.steps.first?.id);undoHistory=[];redoHistory=[];invalidateCompilation();scheduleSave()
+    }
+    func revealRunningStep() {
+        guard !programNavigationLocked,let id=runningProgramID,let active=activeCompiled?.step.id else { return }
+        if selection != id { select(id) }
+        if let row=program?.steps.first(where:{ $0.id==active || active.hasPrefix($0.id+"-") }) { selectStep(row.id) }
+    }
     func selectStep(_ id:String?) {
-        guard !programEditingLocked else { return }
+        guard !programNavigationLocked else { return }
         let ids:Set<String>=id.map { [$0] } ?? []
         if selectedStep != id { stepSelection.lead=id }
         if selectedSteps != ids { stepSelection.ids=ids }
     }
     func selectSteps(_ ids:Set<String>) {
-        guard !programEditingLocked else { return }
+        guard !programNavigationLocked else { return }
         let indices=stepIndices
         let valid=ids.filter { indices[$0] != nil }
         let added=valid.subtracting(selectedSteps)
@@ -269,7 +289,7 @@ struct ConsoleEntry: Identifiable {
         settings.liquidSteps[key]=draft;workspace.manualControls=settings;scheduleSave()
     }
     func manualLiquidPreview(_ event:Int)->Result<CompiledStep,Error> {
-        Result { try compiler.compileManualLiquid(event:event,raw:manualLiquidRaw(event),settings:manualControls) }
+        Result { try compiler.compileManualLiquid(event:event,raw:manualLiquidRaw(event),settings:manualControls,previousLiftZ:manualLiftZ) }
     }
     func setManualSegmentedPosition(number:Int,row:Int=0,column:Int=0) {
         guard !manualControlsLocked else { return }
@@ -292,16 +312,24 @@ struct ConsoleEntry: Identifiable {
             mutate { $0=next }
         } catch { self.error=error.localizedDescription }
     }
+    func setManualTipLift(event:Int,enabled:Bool) {
+        guard !manualControlsLocked,event==1 || event==2 else { return }
+        var settings=manualControls
+        if event==1 { settings.liftAfterLoad=enabled }
+        else { settings.liftAfterUnload=enabled }
+        guard settings != manualControls else { return }
+        workspace.manualControls=settings;scheduleSave()
+    }
     func setManualPlate(event:Int,number:Int) {
         guard !manualControlsLocked else { return }
         guard [1,2].contains(event),workspace.worktable(manualControls.tableID).array("WorkTablets").contains(where:{ $0.integer("Number")==number }) else { error="请选择有效板位";return }
         var settings=manualControls
         if event==1 {
             guard settings.loadPlate != number else { return }
-            settings.loadPlate=number;settings.loadRow=0;settings.loadColumn=0
+            settings.loadPlate=number;settings.loadRow=0;settings.loadColumn=0;settings.liftAfterLoad=false
         } else {
             guard settings.unloadPlate != number else { return }
-            settings.unloadPlate=number;settings.unloadRow=0;settings.unloadColumn=0
+            settings.unloadPlate=number;settings.unloadRow=0;settings.unloadColumn=0;settings.liftAfterUnload=false
         }
         workspace.manualControls=settings;scheduleSave()
     }
@@ -392,7 +420,7 @@ struct ConsoleEntry: Identifiable {
         notice="已调整步骤顺序"
     }
     func deleteStep() {
-        let ids=chosenStepIDs;guard !ids.isEmpty else { return }
+        let ids=chosenStepIDs;guard !programEditingLocked,!ids.isEmpty else { return }
         let index=program?.steps.firstIndex { ids.contains($0.id) } ?? 0
         mutate { $0.steps.removeAll { ids.contains($0.id) };$0.orderConfirmed=false }
         let remaining=program?.steps ?? [];selectStep(remaining.isEmpty ? nil : remaining[min(index,remaining.count-1)].id)
@@ -418,33 +446,33 @@ struct ConsoleEntry: Identifiable {
         catch { self.error=error.localizedDescription;return false }
     }
     func createProgramFolder(_ name:String) -> String? {
-        guard !programEditingLocked else { return nil }
+        guard !programLibraryLocked else { return nil }
         do { let id=try workspace.createProgramFolder(name);scheduleSave();return id }
         catch { self.error=error.localizedDescription;return nil }
     }
     @discardableResult func renameProgramFolder(_ id:String,to name:String) -> Bool {
-        guard !programEditingLocked else { return false }
+        guard !programLibraryLocked else { return false }
         do { try workspace.renameProgramFolder(id,to:name);scheduleSave();return true }
         catch { self.error=error.localizedDescription;return false }
     }
     @discardableResult func reorderProgramFolder(_ id:String,relativeTo anchor:String,after:Bool) -> Bool {
-        guard !programEditingLocked,workspace.reorderProgramFolder(id,relativeTo:anchor,after:after) else { return false }
+        guard !programLibraryLocked,workspace.reorderProgramFolder(id,relativeTo:anchor,after:after) else { return false }
         scheduleSave();return true
     }
     func removeProgramFolder(_ id:String) {
-        guard !programEditingLocked,workspace.removeProgramFolder(id) else { return }
+        guard !programLibraryLocked,workspace.removeProgramFolder(id) else { return }
         notice="已移除文件夹，程序保留在根目录";scheduleSave()
     }
     @discardableResult func moveProgram(_ id:String,toFolder folderID:String?) -> Bool {
-        guard !programEditingLocked,workspace.moveProgram(id,toFolder:folderID) else { return false }
+        guard !programLibraryLocked,workspace.moveProgram(id,toFolder:folderID) else { return false }
         scheduleSave();return true
     }
     @discardableResult func arrangePrograms(_ ids:[String],at destination:ProgramLibraryDestination) -> Bool {
-        guard !programEditingLocked,workspace.arrangePrograms(ids,at:destination) else { return false }
+        guard !programLibraryLocked,workspace.arrangePrograms(ids,at:destination) else { return false }
         scheduleSave();return true
     }
     func deletePrograms(_ ids:Set<String>,archive:Bool=true) {
-        guard !programEditingLocked,!ids.isEmpty else { return }
+        guard !programLibraryLocked,!ids.isEmpty else { return }
         let programs=workspace.programs
         let removed=programs.filter { ids.contains($0.id) }
         guard let first=removed.first else { return }
@@ -459,7 +487,7 @@ struct ConsoleEntry: Identifiable {
         notice=removed.count==1 ? "已删除「\(first.name)」" : "已删除 \(removed.count) 个程序";scheduleSave()
     }
     func restoreProgram(_ id:String) {
-        guard !programEditingLocked,let restored=workspace.restoreProgram(id) else { return };select(restored);notice="程序已恢复";scheduleSave()
+        guard !programLibraryLocked,let restored=workspace.restoreProgram(id) else { return };select(restored);notice="程序已恢复";scheduleSave()
     }
     func setProgramSpeed(_ type:String,gear:Int) {
         do { let setting=try workspace.checkedSpeedSetting(type,gear:gear);mutate { $0.motionSpeeds[type]=setting } }
@@ -487,11 +515,11 @@ struct ConsoleEntry: Identifiable {
         _=copySelectedSteps(copies:1,afterIndex:last.map { $0+1 } ?? 0)
     }
     func ungroupLoop() {
-        guard let id=selectedStep,let index=program?.steps.firstIndex(where:{ $0.id == id }) else { return }
+        guard !programEditingLocked,let id=selectedStep,let index=program?.steps.firstIndex(where:{ $0.id == id }) else { return }
         mutate { $0.ungroup(id) };selectStep(program?.steps.indices.contains(index) == true ? program?.steps[index].id : nil)
     }
     func createProgram(name:String,range:Int,table:Int,folderID:String?=nil) {
-        guard !programEditingLocked else { return }
+        guard !programLibraryLocked else { return }
         guard !name.trimmingCharacters(in:.whitespacesAndNewlines).isEmpty else { error="请输入程序名称";return }
         var p=Program.blank(name:name.trimmingCharacters(in:.whitespacesAndNewlines),range:range,table:table)
         do { try p.selectTable(table,workspace:workspace);p.motionSpeeds=try workspace.checkedDefaultMotionSpeeds() }
@@ -499,7 +527,7 @@ struct ConsoleEntry: Identifiable {
         workspace.programs.append(p);workspace.moveProgram(p.id,toFolder:folderID);select(p.id);save();showNewProgram=false
     }
     func duplicatePrograms(_ ids:Set<String>) {
-        guard !programEditingLocked else { return }
+        guard !programLibraryLocked else { return }
         let originals=workspace.programs.filter { ids.contains($0.id) }
         var lastID:String?
         for var program in originals {
@@ -512,7 +540,7 @@ struct ConsoleEntry: Identifiable {
         if let lastID=lastID { select(lastID);save() }
     }
     func createTemplate(kind: String,columns: Int,volume: Double) {
-        guard !programEditingLocked else { return }
+        guard !programLibraryLocked else { return }
         let name=kind == "split" ? (columns == 2 ? "RT-split-4" : "lig-split-13") : (columns == 2 ? "RT-pool-15" : "lig-pool-14")
         guard var p=workspace.programs.first(where: { $0.raw.text("name") == name && $0.origin == "平板导出" }) else { error="当前工作区缺少模板来源方案 \(name)";return }
         guard volume>0,volume<=Double(p.range),volume.isFinite else { error="体积应大于 0 且不超过 \(p.range) µL";return }
@@ -547,7 +575,7 @@ struct ConsoleEntry: Identifiable {
     func importData() {
         guard !manualControlsLocked else { return }
         let panel=NSOpenPanel();panel.canChooseDirectories=true;panel.canChooseFiles=true;panel.allowsMultipleSelection=false;panel.message="选择原 APP 的 dataJson 文件夹，或本软件导出的工作区 JSON"
-        guard panel.runModal() == .OK,let url=panel.url else { return }
+        guard panel.runModal() == .OK,let url=panel.url,!manualControlsLocked else { return }
         do {
             var imported:Workspace
             if url.hasDirectoryPath { imported=try Workspace.load(directory:url) }
@@ -574,7 +602,7 @@ struct ConsoleEntry: Identifiable {
         catch { self.error=error.localizedDescription }
     }
     func exportPrograms(_ ids:Set<String>,name:String?) {
-        guard !programEditingLocked,!ids.isEmpty else { return }
+        guard !programLibraryLocked,!ids.isEmpty else { return }
         do {
             let data=try workspace.exportPrograms(ids)
             let panel=NSSavePanel()
@@ -587,12 +615,12 @@ struct ConsoleEntry: Identifiable {
         } catch { self.error="导出程序失败：\(error.localizedDescription)" }
     }
     func importPrograms() {
-        guard !programEditingLocked else { return }
+        guard !programLibraryLocked else { return }
         let panel=NSOpenPanel()
         panel.title="导入程序";panel.allowedContentTypes=[.json]
         panel.canChooseDirectories=false;panel.allowsMultipleSelection=false
         panel.message="选择程序导出的 JSON 文件。导入的程序会添加到当前列表。"
-        guard panel.runModal() == .OK,let url=panel.url,!programEditingLocked else { return }
+        guard panel.runModal() == .OK,let url=panel.url,!programLibraryLocked else { return }
         do {
             let imported=try workspace.importPrograms(Data(contentsOf:url))
             if let first=imported.ids.first { select(first) }
@@ -635,7 +663,7 @@ struct ConsoleEntry: Identifiable {
             runFile=dir.appendingPathComponent(id+".json")
             run=["id":id,"mode":mode,"started":ISO8601DateFormatter().string(from:Date()),"state":"running","scope":selectedOnly ? "step" : "program","program":p.saved,"tables":executionCompiler.workspace.tables,"configurationSHA256":try fingerprint(executionCompiler.workspace.tables),"compiled":snapshot.map(\.saved),"completed":0,"responses":[]]
         } catch { self.error="运行快照保存失败，未启动：\(error.localizedDescription)";return }
-        runningCompiled=snapshot;isRunningSingleStep=selectedOnly;isRunning=true;paused=false;progress=0;currentIndex=0;phase=live ? "运行中" : "模拟运行";notice="";log("运行",p.name+" · "+(live ? "工作站" : "模拟 / 压缩时间"))
+        runningCompiled=snapshot;isRunningSingleStep=selectedOnly;isRunning=true;paused=false;progress=0;currentIndex=0;phase=live ? "运行中" : "模拟运行";notice="";log("运行",p.name+" · "+(live ? "工作站" : "模拟 / 等待按实际时间"))
         task=Task {
             do {
                 try await self.persistRun()
@@ -663,13 +691,32 @@ struct ConsoleEntry: Identifiable {
                             self.phase=self.paused ? "暂停后续步骤" : live ? "运行中" : "模拟运行"
                         } else if live {
                             let reply=try await self.bluetooth.request(bytes,timeoutSeconds:c.timeoutSeconds)
-                            var responses=self.run?["responses"] as? [JSONObject] ?? [];responses.append(["index":i,"hex":reply.data.hex,"at":ISO8601DateFormatter().string(from:Date())]);self.run?["responses"]=responses
+                            var response:JSONObject=["index":i,"hex":reply.data.hex,"at":ISO8601DateFormatter().string(from:Date())]
+                            if c.completionLiftZ != nil && (c.step.event<=2 || (snapshot[(i+1)...].first { $0.step.event != 7 }?.fields["frontAirPos"] ?? 0)>0) {
+                                do {
+                                    let positions=try await self.readPositions().map(Int.init)
+                                    _=try c.checkedLiftZ(positions:positions)
+                                    response["positions"]=positions
+                                } catch {
+                                    await self.liquidActionInterrupted(error)
+                                    throw error
+                                }
+                            }
+                            var responses=self.run?["responses"] as? [JSONObject] ?? [];responses.append(response);self.run?["responses"]=responses
                         } else {
                             self.log("模拟 TX",bytes.hex);try await Task.sleep(nanoseconds:450_000_000)
                         }
-                    } else {
-                        var remaining=live ? c.step.raw.number("wait_time") : min(c.step.raw.number("wait_time"),1)
-                        while remaining>0 { try await self.checkpoint();try await Task.sleep(nanoseconds:100_000_000);remaining-=0.1 }
+                    }
+                    if c.hostWaitMS>0 {
+                        let timing=try await self.runHostWait(c)
+                        var responses=self.run?["responses"] as? [JSONObject] ?? []
+                        if let last=responses.indices.last,responses[last].integer("index")==i {
+                            responses[last]["timing"]=timing
+                        } else {
+                            responses.append(["index":i,"timing":timing])
+                        }
+                        self.run?["responses"]=responses
+                        self.phase=self.paused ? "暂停后续步骤" : live ? "运行中" : "模拟运行"
                     }
                     try Task.checkCancellation();self.progress=Double(i+1)/Double(snapshot.count);self.run?["completed"]=i+1;try await self.persistRun()
                 }
@@ -685,6 +732,7 @@ struct ConsoleEntry: Identifiable {
     func togglePause() { guard isRunning,!isRunningSingleStep else { return };paused.toggle();phase=paused ? "暂停后续步骤" : (mode == "hardware" ? "运行中" : "模拟运行") }
     func stop() {
         guard !isStopping else { return }
+        manualLiftZ=nil
         let hardware=(mode=="hardware" || manualUsesHardware) && bluetooth.ready
         isStopping=hardware
         task?.cancel();paused=false
@@ -708,6 +756,25 @@ struct ConsoleEntry: Identifiable {
             writer.write(record,to:file) { error in if let error=error { c.resume(throwing:error) } else { c.resume() } }
         }
     }
+    private func timedWait(_ stage:String,milliseconds:Int,pausable:Bool=false) async throws -> Double {
+        let seconds=String(format:"%.8g",Double(milliseconds)/1000)
+        let message="\(stage) \(seconds) 秒"
+        if isRunning { phase=message } else { manualStatus=message }
+        log("计时",message)
+        let elapsed:Double
+        if pausable {
+            elapsed=try await StationTiming.wait(milliseconds:milliseconds,pauses:{ self.waitPauses })
+        } else {
+            elapsed=try await StationTiming.wait(milliseconds:milliseconds)
+        }
+        log("计时","\(stage)结束 · 设定 \(milliseconds) ms · 实测 \(String(format:"%.3f",elapsed)) ms")
+        return elapsed
+    }
+    private func runHostWait(_ command:CompiledStep) async throws -> JSONObject {
+        let standalone=command.step.event==7
+        let elapsed=try await timedWait(standalone ? "等待" : "完成后悬停",milliseconds:command.hostWaitMS,pausable:standalone)
+        return ["waitMS":command.hostWaitMS,"actualWaitMS":elapsed]
+    }
     private func runDeferredBlowout(_ plan:DeferredBlowout,primary:Data,timeout:Double,live:Bool) async throws -> JSONObject {
         let positions:(() async throws -> [Int32])? = live ? { try await self.readPositions() } : nil
         let showStage:(String)->Void = { stage in
@@ -726,9 +793,8 @@ struct ConsoleEntry: Identifiable {
                 try await Task.sleep(nanoseconds:150_000_000)
             }
             return response
-        },wait:{ milliseconds in
-            showStage("吹样前等待 \(formatNumber(Double(milliseconds)/1000)) 秒")
-            try await Task.sleep(nanoseconds:UInt64(live ? milliseconds : min(milliseconds,1000))*1_000_000)
+        },wait:{ stage,milliseconds in
+            try await self.timedWait(stage,milliseconds:milliseconds)
         })
         if !live {
             simulatedPositions[0]=Int32(plan.holdXYZ[0])
@@ -754,7 +820,7 @@ struct ConsoleEntry: Identifiable {
         }
         let command:CompiledStep,initialRecord:JSONObject
         do {
-            command=try compiler.compileManualLiquid(event:event,raw:settings.liquidRaw(event:event,workspace:workspace),settings:settings)
+            command=try compiler.compileManualLiquid(event:event,raw:settings.liquidRaw(event:event,workspace:workspace),settings:settings,previousLiftZ:manualLiftZ)
             initialRecord=["id":UUID().uuidString,"mode":mode,"kind":"manual-liquid","event":event,
                            "started":ISO8601DateFormatter().string(from:Date()),"state":"running",
                            "settings":settings.saved,"tables":workspace.tables,
@@ -805,7 +871,11 @@ struct ConsoleEntry: Identifiable {
                     record["positions"]=simulatedPositions.map(Int.init)
                     record["liquidDeliverySimulated"]=false
                 }
+                if command.hostWaitMS>0 { record["timing"]=try await runHostWait(command) }
                 try Task.checkCancellation()
+                if live || record["simulatedXYZUpdated"] as? Bool == true {
+                    manualLiftZ=try command.checkedLiftZ(positions:record["positions"] as? [Int] ?? [])
+                }
                 record["state"]="complete";manualStatus=summary+(live ? " · 已完成" : " · 模拟完成");notice=manualStatus
             } catch {
                 if live,sent { await liquidActionInterrupted(error) }
@@ -866,6 +936,7 @@ struct ConsoleEntry: Identifiable {
                     simulatedPositions[2]=Int32(command.fields["zUpPos"] ?? 0)
                 }
                 try Task.checkCancellation()
+                manualLiftZ=try command.checkedLiftZ(positions:live ? record["positions"] as? [Int] ?? [] : simulatedPositions.map(Int.init))
                 record["state"]="complete";manualStatus=summary+(live ? " · 已完成" : " · 模拟完成");notice=manualStatus
             } catch {
                 if live,sent {
@@ -948,6 +1019,7 @@ struct ConsoleEntry: Identifiable {
         if let manualSettings=manualSettings { record["manualSettings"]=manualSettings.saved }
         try await persistManualRecord(record,to:file)
         var sent=false,writes:[JSONObject]=[],samples:[JSONObject]=[],failure:Error?
+        var pauseDurations:[Double]=[]
         // Zero-dose positioning can reuse identical bytes with a different live
         // plunger origin (e.g. start Z0 and final Z0). Consume the ordered plan.
         let simulationFrames=navigation.map { ($0.bytes,$0.target) }+[(plan.seek.bytes,plan.seek.target)]
@@ -980,7 +1052,10 @@ struct ConsoleEntry: Identifiable {
                 guard actual.count==4,(0..<4).allSatisfy({ abs(Int64(actual[$0])-Int64(movement.target[$0]))<=2 }) else { throw ControlError.invalid("程序孔位定位回读不符，未开始分段吸液") }
             }
             let executor=SegmentedAspirationExecutor(requestCompletion:executeFrame,readPositions:positions,
-                pause:{ ms in try await Task.sleep(nanoseconds:UInt64(live ? ms : min(ms,40))*1_000_000) },onProgress:onProgress,
+                pause:{ ms in
+                    let elapsed=try await StationTiming.wait(milliseconds:ms)
+                    pauseDurations.append(elapsed)
+                },onProgress:onProgress,
                 onReturnToZero:{
                     if self.isRunning { self.phase="分段下降吸液 · 正在回到 Z0…" }
                     else { self.manualStatus="分段下降吸液 · 正在回到 Z0…" }
@@ -999,6 +1074,7 @@ struct ConsoleEntry: Identifiable {
                 }
             }
         }
+        record["actualPausesMS"]=pauseDurations
         record["writes"]=writes;record["positionsReadback"]=samples;record["finished"]=ISO8601DateFormatter().string(from:Date())
         do { try await persistManualRecord(record,to:file) } catch { if failure==nil { failure=error } }
         if let failure=failure { throw failure }

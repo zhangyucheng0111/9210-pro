@@ -7,9 +7,30 @@ struct CompiledStep: Identifiable {
     let fields: [String:Int]
     let positionMM: [Double]
     var deferredBlowout: DeferredBlowout? = nil
+    var hostWaitMS:Int = 0
+    var completionLiftZ:Int? {
+        let target:Int?
+        switch step.event {
+        case 1,2: target=fields["zUpPos"]
+        case 3: target=fields["completedImbibingPos"]
+        case 4: target=deferredBlowout?.finalZ ?? fields["zTrappingPos"]
+        case 5: target=deferredBlowout?.finalZ ?? fields["mixWellCompletedImbibingZPos"]
+        default: return nil
+        }
+        guard let target,target>0 else { return nil }
+        return target
+    }
+    func checkedLiftZ(positions:[Int]) throws -> Int? {
+        guard let target=completionLiftZ else { return nil }
+        guard positions.count==4,positions[2]>=0,abs(positions[2]-target)<=2 else {
+            throw ControlError.invalid("\(step.name)完成后抬升位置不符，目标 Z \(target) 步，回读 \(positions)；已停止后续动作")
+        }
+        return target
+    }
     var saved: JSONObject {
         var record:JSONObject=["id":id,"raw":step.raw,"sourceIndex":step.sourceIndex,"hex":bytes?.hex ?? "","fields":fields,"positionMM":positionMM]
         if let deferredBlowout { record["deferredBlowout"]=deferredBlowout.saved }
+        if hostWaitMS>0 { record["hostWaitMS"]=hostWaitMS }
         return record
     }
 }
@@ -128,12 +149,17 @@ struct Compiler {
         return result
     }
     func compile(_ program: Program) throws -> [CompiledStep] {
-        try program.expanded().enumerated().map { i,step in
-            do { return try compile(step,program:program) }
+        var previousLiftZ:Int?
+        return try program.expanded().enumerated().map { i,step in
+            do {
+                let command=try compile(step,program:program,previousLiftZ:previousLiftZ)
+                if step.event != 7 { previousLiftZ=command.completionLiftZ }
+                return command
+            }
             catch { throw ControlError.invalid("第 \(i+1) 个执行动作（\(step.name)）：\(error.localizedDescription)") }
         }
     }
-    func compile(_ step: Step, program: Program) throws -> CompiledStep {
+    func compile(_ step: Step, program: Program,previousLiftZ:Int?=nil) throws -> CompiledStep {
         let headRange=try workspace.resolvedTableHeadRange(program.worktableID)
         guard program.range==headRange else {
             throw ControlError.invalid("程序为 \(program.range) µL，板位组合对应 \(headRange) µL 移液头，请重新选择板位组合以同步量程")
@@ -143,18 +169,18 @@ struct Compiler {
         guard event != 8 else { throw ControlError.invalid("循环需要先展开后编译") }
         if let value=raw["auxiliary_functions"],!(value is [JSONObject]) { throw ControlError.invalid("辅助段清单格式错误") }
         let assists=raw.array("auxiliary_functions")
-        let supported:[Int:Set<Int>]=[1:[5],2:[5],3:[1,2,3,5],4:[1,3,4,5,6,7,8,9],5:[1,2,3,4,5],6:[],7:[]]
+        let supported=StepAuxiliary.ids(for:event)
         var assistIDs=Set<Int>()
         for assist in assists {
             let id=try whole(assist,"id",within:1...9)
-            guard supported[event]!.contains(id) else { throw ControlError.invalid("\(step.name)不支持辅助段 \(id)") }
+            guard supported.contains(id) else { throw ControlError.invalid("\(step.name)不支持辅助段 \(id)") }
             guard assistIDs.insert(id).inserted else { throw ControlError.invalid("辅助段 \(id) 重复；每种辅助段只能设置一次") }
         }
         guard assistIDs.intersection(Set(6...9)).count<=1 else { throw ControlError.invalid("靠壁／贴壁只能选择一个方向和方式") }
         if event == 7 {
             let seconds = try finite(raw.text("wait_time"),label:"等待时间")
-            guard seconds >= 0, seconds <= 86400 else { throw ControlError.invalid("等待时间应为 0–86400 秒") }
-            return CompiledStep(id:step.id,step:step,bytes:nil,fields:[:],positionMM:[])
+            let wait=try StationTiming.milliseconds(seconds,label:"等待时间",maximum:86400)
+            return CompiledStep(id:step.id,step:step,bytes:nil,fields:[:],positionMM:[],hostWaitMS:wait)
         }
         guard (1...6).contains(event) else { throw ControlError.invalid("无法编译动作类型 \(event)") }
         let tables=(workspace.tables["WorkTable"] as? [JSONObject] ?? []).filter { $0.number("id",.nan)==Double(program.worktableID) }
@@ -260,6 +286,7 @@ struct Compiler {
                 v["afterMixImbibingDosage"] = after > 0 ? try doseSteps(after) : 0
             }
         }
+        var hoverMS=0
         for assist in assists {
             let a = assist.integer("id"); let amount = try finite(assist.text("mDose","0"),label:"辅助段体积／时间")
             guard amount >= 0 else { throw ControlError.invalid("辅助段参数不能为负数") }
@@ -268,9 +295,7 @@ struct Compiler {
             if (2...4).contains(a),amount==0 { continue }
             switch a {
             case 1:
-                guard amount<=65.535 else { throw ControlError.invalid("辅助段悬停不能超过 65.535 秒") }
-                let milliseconds = Int((amount*1000).rounded())
-                v[event == 3 ? "imbibingHover" : event == 4 ? "trappingHoverTime" : "mixWellEmptyTime"]=milliseconds
+                hoverMS=try StationTiming.milliseconds(amount,label:"悬停")
             case 2:
                 if event == 3 || event == 5 { v["frontAirDosage"] = try doseSteps(amount) }
             case 3:
@@ -285,6 +310,11 @@ struct Compiler {
                 if event == 4 || event == 5 { v["blowSampleDosage"] = try doseSteps(amount);set("blowSampleAccSpeed","blowSampleSpeed",try motionSpeed("BlowSpeed",program:program)) }
             case 5:
                 let height = try axis(num(plate,"ZGradientPos"),"z")
+                if (event==1 || event==2),height>0 {
+                    guard let approach=v["z1Pos"],height<approach,height<zp else {
+                        throw ControlError.invalid("T\(plateNumber) \(step.name)后抬升的 Z 必须高于动作起始位置，请在「位置／底板」调小抬升 Z")
+                    }
+                }
                 v[event == 3 ? "completedImbibingPos" : event == 4 ? "zTrappingPos" : event == 5 ? "mixWellCompletedImbibingZPos" : "zUpPos"]=height
             case 6...9:
                 guard event == 4 else { continue }
@@ -297,8 +327,14 @@ struct Compiler {
             default: throw ControlError.invalid("未知辅助段 \(a)")
             }
         }
+        if (v["frontAirDosage"] ?? 0)>0,let previousLiftZ,previousLiftZ>0 {
+            let plateLift=try axis(finite(plate.text("ZGradientPos"),label:"T\(plateNumber) 抬升 Z",allowEmpty:true),"z")
+            let frontZ=min(previousLiftZ,plateLift)
+            if frontZ>0,frontZ<zp { v["frontAirPos"]=frontZ }
+        }
         let positionMM=[x,y,Double(z)-raise]
-        let deferredBlowout=try prepareBlowout(event:event,assists:assists,workingZ:positionMM[2],fields:&v)
-        return CompiledStep(id:step.id,step:step,bytes:try schema.encode(bean,v),fields:v,positionMM:positionMM,deferredBlowout:deferredBlowout)
+        let deferredBlowout=try prepareBlowout(event:event,assists:assists,workingZ:positionMM[2],mixHoverMS:event==5 ? hoverMS : 0,fields:&v)
+        return CompiledStep(id:step.id,step:step,bytes:try schema.encode(bean,v),fields:v,positionMM:positionMM,
+                            deferredBlowout:deferredBlowout,hostWaitMS:event==5 ? 0 : hoverMS)
     }
 }

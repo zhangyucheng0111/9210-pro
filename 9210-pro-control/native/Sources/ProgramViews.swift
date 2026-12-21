@@ -2,6 +2,7 @@ import SwiftUI
 import AppKit
 struct ProgramView:View {
     let model:AppModel
+    @State private var libraryHidden=true
     @State private var showSpeeds=false
     @State private var showCopy=false
     @State private var showPositions=false
@@ -9,9 +10,9 @@ struct ProgramView:View {
     @AppStorage("programListWidth") private var leftWidth=Self.defaultListWidth
     @AppStorage("programInspectorWidth") private var rightWidth=420.0
     var body:some View {
-        LiveProgramColumns(leftWidth:$leftWidth,rightWidth:$rightWidth,
+        LiveProgramColumns(leftWidth:$leftWidth,rightWidth:$rightWidth,libraryHidden:libraryHidden,
             left:ProgramLibraryView(model:model,resetWidths:{ leftWidth=Self.defaultListWidth;rightWidth=420 }),
-            center:ProgramEditor(model:model,showSpeeds:$showSpeeds,showCopy:$showCopy,showPositions:$showPositions),
+            center:ProgramEditor(model:model,libraryHidden:$libraryHidden,showSpeeds:$showSpeeds,showCopy:$showCopy,showPositions:$showPositions),
             right:ProgramInspector(model:model))
         .sheet(isPresented:$showSpeeds) { ProgramSpeedsSheet(model:model) }
         .sheet(isPresented:$showCopy) { CopyStepsSheet(model:model) }
@@ -22,6 +23,7 @@ struct ProgramView:View {
 private struct ProgramEditor:View {
     @ObservedObject var model:AppModel
     @Environment(\.studioAccent) private var accent
+    @Binding var libraryHidden:Bool
     @Binding var showSpeeds:Bool
     @Binding var showCopy:Bool
     @Binding var showPositions:Bool
@@ -50,11 +52,16 @@ private struct ProgramEditor:View {
                     }.buttonStyle(.borderless).disabled(model.programEditingLocked)
                 }.padding(.horizontal,16).padding(.vertical,9)
                 stepTable
-                HStack { Text("双击运行 · 拖动排序 · ⌘ 多选 · ⇧ 连选 · ⌘C／⌘V");Spacer();if count>1 { Text("已选 \(count) 步") } }.font(StudioTypography.caption).foregroundStyle(.secondary).padding(.horizontal,18).padding(.vertical,8)
+                HStack {
+                    Text(model.viewingRunningProgram ? "运行中只读 · 点选步骤可查看参数" : (model.isRunning ? "可编辑当前程序 · 右键操作 · ⌘ 多选 · ⇧ 连选" : "双击运行 · 右键操作 · 拖动排序 · ⌘ 多选 · ⇧ 连选"))
+                    Spacer()
+                    if count>1 { Text("已选 \(count) 步") }
+                }.font(StudioTypography.caption).foregroundStyle(.secondary).padding(.horizontal,18).padding(.vertical,8)
                 if let problem=model.compileError { Text(problem).font(StudioTypography.caption).foregroundStyle(.red).frame(maxWidth:.infinity,alignment:.leading).padding(.horizontal,18).padding(.bottom,10) }
                 Divider()
                 runControls.padding(14)
             } else {
+                HStack { libraryButton;Spacer() }.padding()
                 Spacer()
                 Image(systemName:"list.bullet.rectangle").font(.system(size:34,weight:.light)).foregroundStyle(.secondary)
                 Text("还没有程序").font(.title3.weight(.semibold)).padding(.top,10)
@@ -90,44 +97,67 @@ private struct ProgramInspector:View {
                             Button("删除",role:.destructive) { model.deleteStep() }
                         } label:{ Image(systemName:"ellipsis.circle") }
                             .menuStyle(.borderlessButton).fixedSize().help("步骤操作").accessibilityLabel("步骤操作")
+                            .disabled(model.programEditingLocked)
                     }
                     let count=model.chosenStepIDs.count
-                    if count>1 {
+                    if count>1 && !model.programEditingLocked {
                         Text("已选 \(count) 步。下方参数编辑当前这一步，复制、移动、删除作用于全部所选步骤。").font(StudioTypography.caption).foregroundStyle(.secondary)
                     }
                     Divider()
                     if step.event==8 {
                         Text(step.detail)
-                        Button("编辑循环内步骤…") { model.showLoopEditor=true }
-                        Button("解组为普通步骤") { model.ungroupLoop() }
+                        if !model.programEditingLocked {
+                            Button("编辑循环内步骤…") { model.showLoopEditor=true }
+                            Button("解组为普通步骤") { model.ungroupLoop() }
+                        }
                     } else {
                         StepFields(raw:Binding(get:{
                             model.selectedStep==step.id ? model.selectedRaw : step.raw
                         },set:{ value in
                             if model.selectedStep==step.id { model.selectedRaw=value }
                         }),plates:model.plateList,liquids:model.workspace.tables["LiquidParameters"] as? [JSONObject] ?? [],range:model.programHeadRange,stepID:step.id)
-                            .id(model.selection)
+                            .id(model.selection).disabled(model.programEditingLocked)
                     }
                     Divider().padding(.top,4)
-                    Button("完整参数…") { model.editRaw() }.controlSize(.small)
+                    if model.viewingRunningProgram {
+                        DisclosureGroup("查看完整参数") {
+                            Text(pretty(step.raw)).font(.system(.caption,design:.monospaced))
+                                .textSelection(.enabled).frame(maxWidth:.infinity,alignment:.leading)
+                        }.id(step.displayRevision)
+                    } else {
+                        Button("完整参数…") { model.editRaw() }.controlSize(.small).disabled(model.programEditingLocked)
+                    }
                 } else { Text("添加或选择一个步骤").foregroundStyle(.secondary) }
-            }.padding(.vertical,18).padding(.horizontal,16).frame(maxWidth:.infinity,alignment:.leading).disabled(model.programEditingLocked)
+            }.padding(.vertical,18).padding(.horizontal,16).frame(maxWidth:.infinity,alignment:.leading)
         }.background(Style.surface)
     }
 }
 
 private extension ProgramEditor {
+    var libraryButton:some View {
+        Button { libraryHidden.toggle() } label:{
+            Label("程序库",systemImage:"sidebar.left").fixedSize().padding(.horizontal,8).frame(height:30)
+        }.buttonStyle(StudioChoiceStyle(selected:!libraryHidden))
+            .help(libraryHidden ? "展开程序库" : "收起程序库")
+            .accessibilityLabel(libraryHidden ? "展开程序库" : "收起程序库")
+    }
     var programFields:some View {
         VStack(alignment:.leading,spacing:12) {
             HStack(spacing:8) {
+                libraryButton
                 let programID=model.selection
                 TextField("程序名称",text:Binding(get:{ model.program?.name ?? "" },set:{ value in
                     guard model.selection==programID,model.program?.name != value else { return }
                     model.mutate { $0.name=value }
                 }))
                     .textFieldStyle(.plain).font(StudioTypography.pageTitle).help("点击编辑程序名称").accessibilityLabel("程序名称")
-                Image(systemName:"pencil").font(.system(size:12)).foregroundStyle(.secondary).accessibilityHidden(true)
-                ContextSaveControls(model:model,title:"保存程序",programScoped:true)
+                    .disabled(model.programEditingLocked)
+                if model.viewingRunningProgram {
+                    Label("只读",systemImage:"lock.fill").font(StudioTypography.caption).foregroundStyle(accent.ink).fixedSize()
+                } else {
+                    Image(systemName:"pencil").font(.system(size:12)).foregroundStyle(.secondary).accessibilityHidden(true)
+                    ContextSaveControls(model:model,title:"保存程序",programScoped:true)
+                }
             }
             ViewThatFits(in:.horizontal) {
                 HStack(spacing:12) {
@@ -140,8 +170,8 @@ private extension ProgramEditor {
                     HStack(spacing:12) { tablePicker;rangePicker }
                     speedButton
                 }
-            }.controlSize(.small)
-        }.disabled(model.programEditingLocked)
+            }.controlSize(.small).disabled(model.programEditingLocked)
+        }
     }
     private var tablePicker:some View {
         Picker("台面",selection:Binding(get:{ model.program?.worktableID ?? 8 },set:{ model.setProgramTable($0) })) { ForEach((model.workspace.tables["WorkTable"] as? [JSONObject] ?? []).filter { $0.integer("Model")==1 },id:\.selfID) { t in Text(t.text("NickName","台面 \(t.integer("id"))")).tag(t.integer("id")) } }

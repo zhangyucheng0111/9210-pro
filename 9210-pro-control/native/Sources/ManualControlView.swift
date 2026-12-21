@@ -154,6 +154,10 @@ struct ManualControlView:View {
                             .font(StudioTypography.caption).foregroundStyle(Style.secondaryInk)
                     }
                 }
+                StepFields(raw:Binding(get:{ settings.tipStep(event:event).raw },set:{ raw in
+                    model.setManualTipLift(event:event,enabled:raw.array("auxiliary_functions").contains { $0.integer("id")==5 })
+                }),plates:plates,liquids:[],manual:true)
+                    .disabled(model.manualControlsLocked)
                 StudioRule()
                 Text(event==1 ? "使用手动通用速度中的 X／Y／Z 和装头第二段参数。" : "使用手动通用速度中的 X／Y／Z 和卸头参数。退头速度已编码，机械响应取决于固件。")
                     .font(StudioTypography.metadata).foregroundStyle(Style.secondaryInk).fixedSize(horizontal:false,vertical:true)

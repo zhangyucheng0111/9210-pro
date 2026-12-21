@@ -122,7 +122,7 @@ struct SegmentedAspirationView:View {
                                 parameter("段间停留",text:$pauseMS,unit:"ms")
                             }
                         }
-                        Text("段间停留是在每段动作完成并读回位置后额外等待，非每段总周期；模拟运行会压缩等待时间。")
+                        Text("段间停留以毫秒计。每段完成并读回位置后再计时，最后一段不等待。模拟运行也按实际时间等待。")
                             .font(StudioTypography.caption).foregroundStyle(.secondary)
                         Text("下降速度和加速度 1–255；吸液速度 20 µL头最低1、1000 µL头最低7（固件起速下限）。均为设备编码值，实际速度需实测。")
                             .font(StudioTypography.caption).foregroundStyle(.secondary)

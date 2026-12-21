@@ -78,7 +78,7 @@ struct ProgramLibraryTable:NSViewRepresentable {
         private var leadID:String?
         private var identity:UUID?
         private var syncing=false
-        var canSelect:Bool { !owner.model.programEditingLocked }
+        var canSelect:Bool { !owner.model.programNavigationLocked }
         init(_ owner:ProgramLibraryTable) { self.owner=owner }
 
         func refresh(_ table:NSTableView,owner:ProgramLibraryTable) {
@@ -129,12 +129,12 @@ struct ProgramLibraryTable:NSViewRepresentable {
             let cell=(tableView.makeView(withIdentifier:id,owner:self) as? ProgramLibraryCell) ?? ProgramLibraryCell(identifier:id)
             let value=rows[row]
             cell.configure(value) { [weak self] in
-                guard let self=self,!self.owner.searching,!self.owner.model.programEditingLocked else { return }
+                guard let self=self,!self.owner.searching,self.canSelect else { return }
                 self.owner.toggleFolder(value.id)
             }
             return cell
         }
-        func selectionShouldChange(in tableView:NSTableView)->Bool { !owner.model.programEditingLocked }
+        func selectionShouldChange(in tableView:NSTableView)->Bool { canSelect }
         func tableView(_ tableView:NSTableView,shouldSelectRow row:Int)->Bool {
             canSelect && rows.indices.contains(row) && rows[row].kind != .emptyRoot
         }
@@ -161,7 +161,7 @@ struct ProgramLibraryTable:NSViewRepresentable {
             leadID=id;owner.model.select(id)
         }
         func menu(at index:Int,in table:NSTableView)->NSMenu? {
-            guard canSelect,rows.indices.contains(index),rows[index].kind != .emptyRoot else { return nil }
+            guard canSelect,!owner.model.programLibraryLocked,rows.indices.contains(index),rows[index].kind != .emptyRoot else { return nil }
             if !table.selectedRowIndexes.contains(index) {
                 table.selectRowIndexes(IndexSet(integer:index),byExtendingSelection:false)
             }
@@ -178,7 +178,7 @@ struct ProgramLibraryTable:NSViewRepresentable {
             guard canSelect,rows.indices.contains(index) else { return nil }
             let workspace=owner.model.workspaceIdentity
             if let folder=rows[index].folderID { return folderDrag(folder,workspace:workspace) }
-            guard !owner.searching,rows[index].programID != nil else { return nil }
+            guard !owner.model.programLibraryLocked,!owner.searching,rows[index].programID != nil else { return nil }
             let ids=indexes.compactMap { rows.indices.contains($0) ? rows[$0].programID : nil }
             guard !ids.isEmpty else { return nil }
             let moving=Set(ids)
@@ -203,7 +203,7 @@ struct ProgramLibraryTable:NSViewRepresentable {
             })
         }
         private func canDrag(in workspace:UUID)->Bool {
-            canSelect && !owner.searching && workspace==owner.model.workspaceIdentity
+            canSelect && !owner.model.programLibraryLocked && !owner.searching && workspace==owner.model.workspaceIdentity
         }
         private func folderDrag(_ source:String,workspace:UUID)->LibraryDrag {
             // Compute section boundaries once so long lists stay cheap to drag.
@@ -227,7 +227,7 @@ struct ProgramLibraryTable:NSViewRepresentable {
                     self.owner.model.reorderProgramFolder(source,relativeTo:group.id,after:after)
                 })
             },toggleFolder:{ [weak self] in
-                guard let self=self,self.canDrag(in:workspace) else { return }
+                guard let self=self,self.canSelect,!self.owner.searching,self.owner.model.workspaceIdentity==workspace else { return }
                 self.owner.toggleFolder(source)
             })
         }

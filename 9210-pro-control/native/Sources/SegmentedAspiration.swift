@@ -81,22 +81,23 @@ extension ManualCommands {
     /// with no liquid/air dose so completion really waits for the motor.
     /// Preserve the vendor's normal positioning speed word (0x1030), separate
     /// from the slow segment settings. XY changes require a prior Z0 movement.
-    func segmentedPositioning(_ xyz:[Int],positions:[Int32]) throws -> ManualMotionPlan {
+    func segmentedPositioning(_ xyz:[Int],positions:[Int32],zMotion:(Int,Int)?=nil) throws -> ManualMotionPlan {
         guard xyz.count==3,positions.count==4,positions.allSatisfy({ $0>=0 }) else {
             throw ControlError.invalid("分段吸液定位需要有效的 X / Y / Z 目标及四轴起点")
         }
         for axis in 0..<3 { try validate(xyz[axis],axis:axis,useConfiguredLimit:false) }
         let z=xyz[2]
+        let (acceleration,speed)=zMotion ?? (16,48)
         let fields:[String:Int]=[
             "axisType":1,"xPos":xyz[0],"xAccelerationSpeed":16,"xSpeed":48,
             "yPos":xyz[1],"yAccelerationSpeed":16,"ySpeed":48,
             "zImbibingPos":z,"zBottomPos":z,"zBottomOffsetHeight":0,
-            "zAccelerationDownSpeed":16,"zDownSpeed":48,
+            "zAccelerationDownSpeed":acceleration,"zDownSpeed":speed,
             "frontAirPos":z,"frontAirDosage":0,"imbibingType":0,"imbibingDosage":0,
             "imbibingAccelerationSpeed":16,"imbibingSpeed":48,"imbibingHover":0,
-            "imbibingEmptyPos":z,"emptyPosAccSpeed":16,"emptyPosSpeed":48,
+            "imbibingEmptyPos":z,"emptyPosAccSpeed":acceleration,"emptyPosSpeed":speed,
             "emptyPosHover":0,"rearEmptyDosage":0,"completedImbibingPos":z,
-            "completedImbibingAccelerationSpeed":16,"completedImbibingSpeed":48]
+            "completedImbibingAccelerationSpeed":acceleration,"completedImbibingSpeed":speed]
         return ManualMotionPlan(bytes:try compiler.schema.encode("ImbibingBean",fields),
             target:xyz.map(Int32.init)+[positions[3]],axes:[0,1,2,3],waitsForReply:true,
             summary:"分段吸液快速定位 · Z \(formatNumber(positionMM(xyz.map(Int32.init)+[positions[3]])[2])) mm")
@@ -192,7 +193,7 @@ extension ManualCommands {
     var requestCompletion:(Data) async throws -> Void
     var readPositions:() async throws -> [Int32]
     var pause:(Int) async throws -> Void = { milliseconds in
-        try await Task.sleep(nanoseconds:UInt64(milliseconds)*1_000_000)
+        _=try await StationTiming.wait(milliseconds:milliseconds)
     }
     var onProgress:(Int,Int,[Int32])->Void = { _,_,_ in }
     var onReturnToZero:()->Void = {}

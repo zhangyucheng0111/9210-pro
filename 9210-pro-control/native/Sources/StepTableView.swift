@@ -36,6 +36,11 @@ struct StepTableView:NSViewRepresentable {
         }
         table.delegate=context.coordinator;table.dataSource=context.coordinator
         table.canReorder={ [weak coordinator=context.coordinator] in coordinator?.model.programEditingLocked == false }
+        table.canBrowse={ [weak coordinator=context.coordinator] in coordinator?.model.programNavigationLocked == false }
+        table.rowMenu={ [weak coordinator=context.coordinator,weak table] index in
+            guard let table=table else { return nil }
+            return coordinator?.menu(at:index,in:table)
+        }
         table.copySteps={ [weak coordinator=context.coordinator] in coordinator?.copySteps() }
         table.pasteSteps={ [weak coordinator=context.coordinator,weak table] in
             guard let table=table else { return }
@@ -61,6 +66,7 @@ struct StepTableView:NSViewRepresentable {
         if let table=scroll.documentView as? StepDragTableView {
             table.delegate=nil;table.dataSource=nil;table.canReorder=nil;table.beginReorder=nil
             table.doubleClickRow=nil;table.copySteps=nil;table.pasteSteps=nil
+            table.rowMenu=nil;table.canBrowse=nil
         }
     }
     @MainActor final class Coordinator:NSObject,NSTableViewDelegate,NSTableViewDataSource {
@@ -87,7 +93,7 @@ struct StepTableView:NSViewRepresentable {
         init(model:AppModel) { self.model=model }
         func refresh(_ table:NSTableView,model:AppModel,selection:Set<String>) {
             self.model=model
-            let program=model.program, active=model.isRunning ? model.activeCompiled?.step.id : nil
+            let program=model.program, active=model.viewingRunningProgram ? model.activeCompiled?.step.id : nil
             let contentChanged=revision != program?.stepsRevision || programID != program?.id
             let selectionChanged=selectedIDs != selection || leadID != model.selectedStep
             guard contentChanged || active != activeID || selectionChanged else { return }
@@ -120,6 +126,7 @@ struct StepTableView:NSViewRepresentable {
                 let indices=model.stepIndices
                 let selected=IndexSet(ids.compactMap { indices[$0] })
                 if table.selectedRowIndexes != selected { table.selectRowIndexes(selected,byExtendingSelection:false) }
+                if model.viewingRunningProgram,selectionChanged,let lead=model.selectedStep,let row=indices[lead] { table.scrollRowToVisible(row) }
                 selectedIDs=selection;leadID=model.selectedStep
             }
         }
@@ -145,18 +152,59 @@ struct StepTableView:NSViewRepresentable {
             return cell
         }
         func tableViewSelectionDidChange(_ notification:Notification) {
-            guard !syncingSelection,!model.programEditingLocked,let table=notification.object as? NSTableView else { return }
+            guard !syncingSelection,!model.programNavigationLocked,model.selection==programID,let table=notification.object as? NSTableView else { return }
             model.selectSteps(Set(table.selectedRowIndexes.compactMap { rows.indices.contains($0) ? rows[$0].id : nil }))
         }
-        func selectionShouldChange(in tableView:NSTableView)->Bool { !model.programEditingLocked }
-        func tableView(_ tableView:NSTableView,shouldSelectRow row:Int)->Bool { !model.programEditingLocked }
+        func selectionShouldChange(in tableView:NSTableView)->Bool { !model.programNavigationLocked }
+        func tableView(_ tableView:NSTableView,shouldSelectRow row:Int)->Bool { !model.programNavigationLocked }
+        func menu(at index:Int,in table:NSTableView)->NSMenu? {
+            guard !model.programNavigationLocked,rows.indices.contains(index),let program=model.program,
+                  program.id==programID,program.stepsRevision==revision else { return nil }
+            if !table.selectedRowIndexes.contains(index) {
+                table.selectRowIndexes(IndexSet(integer:index),byExtendingSelection:false)
+            }
+            let ids=model.chosenStepIDs
+            guard ids.contains(rows[index].id) else { return nil }
+            let menu=NSMenu()
+            let suffix=ids.count>1 ? "所选 \(ids.count) 步" : "步骤"
+            let sourceID=program.id,sourceRevision=program.stepsRevision
+            func add(_ title:String,_ symbol:String,editing:Bool=true,action:@escaping (Coordinator,NSTableView)->Void) {
+                guard !editing || !model.programEditingLocked else { return }
+                let item=NSMenuItem(title:title,action:#selector(runMenuAction(_:)),keyEquivalent:"")
+                item.target=self
+                item.image=NSImage(systemSymbolName:symbol,accessibilityDescription:nil)
+                item.representedObject={ [weak self,weak table] in
+                    guard let self,let table,!self.model.programNavigationLocked,
+                          !editing || !self.model.programEditingLocked,self.model.selection==sourceID,
+                          self.model.program?.stepsRevision==sourceRevision,self.model.chosenStepIDs==ids else { return }
+                    action(self,table)
+                    self.refresh(table,model:self.model,selection:self.model.selectedSteps)
+                    if editing,let first=table.selectedRowIndexes.first { table.scrollRowToVisible(first) }
+                } as ()->Void
+                menu.addItem(item)
+            }
+            add("复制"+suffix,"plus.square.on.square") { owner,_ in owner.model.duplicateStep() }
+            add("复制到剪贴板","doc.on.doc",editing:false) { owner,_ in owner.copySteps() }
+            if NSPasteboard.general.availableType(from:[StepDragTableView.clipboardType]) != nil {
+                add("粘贴到所选步骤后","doc.on.clipboard") { owner,table in owner.pasteSteps(in:table) }
+            }
+            if !model.programEditingLocked {
+                menu.addItem(.separator())
+                add("上移","arrow.up") { owner,_ in owner.model.moveStep(-1) }
+                add("下移","arrow.down") { owner,_ in owner.model.moveStep(1) }
+                menu.addItem(.separator())
+                add("删除"+suffix,"trash") { owner,_ in owner.model.deleteStep() }
+            }
+            return menu
+        }
+        @objc private func runMenuAction(_ item:NSMenuItem) { (item.representedObject as? ()->Void)?() }
         func runStep(at row:Int) {
             guard !model.manualControlsLocked,rows.indices.contains(row),let program=model.program,
                   program.id==programID,program.steps.contains(where:{ $0.id==rows[row].id }) else { return }
             model.runStep(rows[row].id)
         }
         func copySteps() {
-            guard !model.programEditingLocked,let program=model.program,program.id==programID else { return }
+            guard !model.programNavigationLocked,let program=model.program,program.id==programID else { return }
             let selected=model.chosenStepIDs
             let originals=program.steps.filter { selected.contains($0.id) }
             guard !originals.isEmpty else { return }
@@ -202,6 +250,8 @@ struct StepTableView:NSViewRepresentable {
 @MainActor private final class StepDragTableView:StudioTableView {
     static let clipboardType=NSPasteboard.PasteboardType("local.lab.pipetter9210.program-steps")
     var canReorder:(()->Bool)?
+    var canBrowse:(()->Bool)?
+    var rowMenu:((Int)->NSMenu?)?
     var beginReorder:((IndexSet)->((Int)->Void)?)?
     var doubleClickRow:((Int)->Void)?
     var copySteps:(()->Void)?
@@ -215,7 +265,7 @@ struct StepTableView:NSViewRepresentable {
     @objc func paste(_ sender:Any?) { pasteSteps?() }
     override func validateUserInterfaceItem(_ item:NSValidatedUserInterfaceItem)->Bool {
         switch item.action {
-        case #selector(copy(_:)):return canReorder?()==true && !selectedRowIndexes.isEmpty
+        case #selector(copy(_:)):return canBrowse?()==true && !selectedRowIndexes.isEmpty
         case #selector(paste(_:)):return canReorder?()==true && NSPasteboard.general.availableType(from:[Self.clipboardType]) != nil
         default:return super.validateUserInterfaceItem(item)
         }
@@ -232,13 +282,20 @@ struct StepTableView:NSViewRepresentable {
         }
         setDropRow(boundary ?? -1,dropOperation:boundary == nil ? .on : .above)
     }
+    override func menu(for event:NSEvent)->NSMenu? {
+        endTracking()
+        let index=row(at:convert(event.locationInWindow,from:nil))
+        guard index>=0,canBrowse?()==true else { return nil }
+        window?.makeFirstResponder(self)
+        return rowMenu?(index)
+    }
     override func mouseDown(with event:NSEvent) {
         endTracking()
         let modifiers=event.modifierFlags.intersection([.command,.shift,.control,.option])
         guard modifiers.isEmpty,let window=window else { super.mouseDown(with:event);return }
         let source=row(at:convert(event.locationInWindow,from:nil))
         guard source>=0,source<numberOfRows else { super.mouseDown(with:event);return }
-        guard canReorder?()==true else { return }
+        guard canReorder?()==true else { super.mouseDown(with:event);return }
         window.makeFirstResponder(self)
         // This view consumes mouse tracking itself, so NSTableView.doubleAction
         // would never reliably receive the second click. Resolve its actual row

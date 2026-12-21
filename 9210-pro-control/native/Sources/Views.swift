@@ -75,7 +75,7 @@ struct MainView: View {
     init(model:AppModel) { self.model=model;self.bluetooth=model.bluetooth }
     private var pageDisabled:Bool {
         switch tab {
-        case .program:return (model.manualBusy || model.isStopping) && !model.isResetting && !model.isRunningSingleStep
+        case .program:return model.programNavigationLocked
         case .speed,.library:return model.manualBusy || model.isStopping
         default:return false
         }
@@ -156,7 +156,13 @@ struct MainView: View {
                     else { Image(systemName:model.isRunning ? "play.circle.fill" : "circle.inset.filled").foregroundStyle(model.isRunning ? accent.ink : Color.secondary) }
                     Text(model.manualBusy ? (model.manualStatus.isEmpty ? "手动操作中…" : model.manualStatus) : model.phase).fontWeight(.medium)
                 }
-                if model.isRunning { ProgressView(value:model.progress).frame(width:160);Text("\(max(0,model.currentIndex+1)) / \(model.runningStepCount)") }
+                if let id=model.runningProgramID,let running=model.workspace.programs.first(where:{ $0.id==id }) {
+                    Button { tab = .program;model.revealRunningStep() } label:{
+                        Label(running.name,systemImage:"scope").lineLimit(1).truncationMode(.middle).frame(maxWidth:190,alignment:.leading)
+                    }.buttonStyle(.borderless).help("定位到「\(running.name)」当前执行的步骤")
+                    ProgressView(value:model.progress).frame(width:140)
+                    Text("\(max(0,model.currentIndex+1)) / \(model.runningStepCount)").monospacedDigit()
+                }
                 Spacer();Text(model.notice).foregroundStyle(.secondary).lineLimit(1).help(model.notice)
                 Rectangle().fill(Style.line).frame(width:1,height:14).padding(.horizontal,4)
                 StudioThemePicker(selection:$accent).fixedSize()

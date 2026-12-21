@@ -1,5 +1,17 @@
 import Foundation
 
+enum StepAuxiliary {
+    static func ids(for event:Int)->[Int] {
+        switch event {
+        case 1,2: return [5]
+        case 3: return [1,2,3,5]
+        case 4: return [1,3,4,5,6,7,8,9]
+        case 5: return [1,2,3,4,5]
+        default: return []
+        }
+    }
+}
+
 // A read-only projection for the sequence list. These are configured amounts,
 // not calibrated strokes or a prediction of the physical liquid volume.
 enum StepSupplement {
@@ -17,11 +29,11 @@ enum StepSupplement {
                 }
             } else { parts.append("混后吸待完善") }
         }
-        let supported:[Int:Set<Int>]=[1:[5],2:[5],3:[1,2,3,5],4:[1,3,4,5,6,7,8,9],5:[1,2,3,4,5]]
+        let supported=StepAuxiliary.ids(for:event)
         let assists=raw["auxiliary_functions"] as? [[String:Any]] ?? []
         // Mixing keeps its repetitions and post-mix liquid dose first. Air,
         // blowout and positioning aids follow in decreasing review priority.
-        for id in [2,3,4,1,5,6,7,8,9] where supported[event]?.contains(id)==true {
+        for id in [2,3,4,1,5,6,7,8,9] where supported.contains(id) {
             for assist in assists where number(assist["id"])==Double(id) {
                 let label=[1:"悬停",2:"前吸",3:"后吸",4:"吹样",5:"完成后抬升",6:"靠左壁",7:"靠右壁",8:"贴左壁",9:"贴右壁"][id]!
                 if id>=5 { parts.append(label);continue }

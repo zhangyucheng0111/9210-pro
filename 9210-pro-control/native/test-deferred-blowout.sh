@@ -25,4 +25,4 @@ for SOURCE in "$NATIVE_DIR"/Sources/*.swift; do
 done
 swiftc -swift-version 5 -module-cache-path "$CHECK_DIR/cache" "${SOURCES[@]}" \
   "$NATIVE_DIR/Tests/DeferredBlowoutChecks.swift" -o "$BUNDLE/Contents/MacOS/harness"
-"$BUNDLE/Contents/MacOS/harness" --workspace "$CHECK_DIR/workspace"
+"$BUNDLE/Contents/MacOS/harness" --workspace "$CHECK_DIR/workspace" --no-auto-connect

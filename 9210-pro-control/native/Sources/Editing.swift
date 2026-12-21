@@ -1,5 +1,12 @@
 import Foundation
 
+extension Dictionary where Key==String,Value==Any {
+    var liftTargetText:String {
+        guard let height=Double(text("ZGradientPos")),height.isFinite,height>=0 else { return "请设置抬升 Z" }
+        return height==0 ? "回到 Z0" : "抬升至 Z \(formatNumber(height)) mm"
+    }
+}
+
 extension Step {
     static let actionNames = [1:"装头",2:"卸头",3:"吸液",4:"排液",5:"混匀",6:"震荡",7:"等待",9:"分段下降吸液"]
     static func blank(_ event: Int, plate: Int = 2) -> Step {

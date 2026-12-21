@@ -7,7 +7,7 @@ struct ProgramLibraryView:View {
     let resetWidths:()->Void
     @State private var search=""
     @FocusState private var searchFocused:Bool
-    @State private var collapsed:Set<String>=[]
+    @State private var expandedFolders:Set<String>=[]
     @State private var sidebarSelection=ProgramLibraryTable.Selection()
     @State private var folderEdit:FolderEdit?
     @State private var moveRequest:Program?
@@ -50,7 +50,7 @@ struct ProgramLibraryView:View {
             let matchesFolder=q.isEmpty || folder.name.localizedCaseInsensitiveContains(q)
             let children=(groups[folder.id] ?? []).filter { matchesFolder || matches($0) }
             guard matchesFolder || !children.isEmpty else { continue }
-            let expanded = !q.isEmpty || !collapsed.contains(folder.id)
+            let expanded = !q.isEmpty || expandedFolders.contains(folder.id)
             result.append(.init(id:folder.id,name:folder.name,kind:.folder(expanded:expanded)))
             if expanded { result+=children.map { .init(id:$0.id,name:$0.name,kind:.program(range:$0.range,indented:true)) } }
         }
@@ -71,6 +71,7 @@ struct ProgramLibraryView:View {
                 Spacer()
                 Button { folderEdit=FolderEdit() } label:{ Image(systemName:"folder.badge.plus").frame(width:30,height:30) }
                     .buttonStyle(StudioChoiceStyle(selected:false)).help("新建文件夹").accessibilityLabel("新建文件夹")
+                    .disabled(model.programLibraryLocked)
             }.padding(.leading,16).padding(.trailing,10).padding(.top,12).padding(.bottom,8)
             HStack(spacing:7) {
                 Image(systemName:"magnifyingglass").foregroundStyle(.secondary).accessibilityHidden(true)
@@ -84,11 +85,11 @@ struct ProgramLibraryView:View {
                 .overlay(RoundedRectangle(cornerRadius:10).strokeBorder(searchFocused ? accent.fill : Style.line).allowsHitTesting(false))
                 .padding(.horizontal,12).padding(.bottom,9)
             ProgramLibraryTable(model:model,rows:visible,searching:!query.isEmpty,sidebarSelection:$sidebarSelection,toggleFolder:{ id in
-                if collapsed.contains(id) { collapsed.remove(id) } else { collapsed.insert(id) }
-            },actions:rowActions,expandFolder:{ collapsed.remove($0) })
+                if expandedFolders.contains(id) { expandedFolders.remove(id) } else { expandedFolders.insert(id) }
+            },actions:rowActions,expandFolder:{ expandedFolders.insert($0) })
                 .overlay { if visible.isEmpty { Text(query.isEmpty ? "还没有程序" : "没有匹配的程序或文件夹").font(StudioTypography.caption).foregroundStyle(.secondary).allowsHitTesting(false) } }
             if query.isEmpty,!visible.isEmpty {
-                Text("拖动文件夹或程序 · ⌘ 多选 · ⇧ 连选").font(StudioTypography.caption).foregroundStyle(.secondary)
+                Text(model.isRunning ? "可切换程序，运行中的程序只读" : "拖动文件夹或程序 · ⌘ 多选 · ⇧ 连选").font(StudioTypography.caption).foregroundStyle(.secondary)
                     .lineLimit(1).padding(.horizontal,14).padding(.vertical,7)
             }
             Divider()
@@ -118,23 +119,23 @@ struct ProgramLibraryView:View {
                     Button("恢复默认栏宽",action:resetWidths)
                 } label:{ Image(systemName:"ellipsis.circle").frame(width:28,height:28) }
                 .menuStyle(.borderlessButton).menuIndicator(.hidden).fixedSize().accessibilityLabel("程序更多操作")
-            }.padding(.horizontal,10).padding(.vertical,8)
+            }.padding(.horizontal,10).padding(.vertical,8).disabled(model.programLibraryLocked)
         }
-        .background(accent.canvas).disabled(model.programEditingLocked)
-        .onChange(of:activeProgramFolder) { _, id in if let id=id { collapsed.remove(id) } }
-        .onChange(of:model.workspaceIdentity) { _,_ in collapsed=[];search="";folderEdit=nil;moveRequest=nil;pendingDeletion=nil }
+        .background(accent.canvas).disabled(model.programNavigationLocked)
+        .onChange(of:activeProgramFolder) { _, id in if let id=id { expandedFolders.insert(id) } }
+        .onChange(of:model.workspaceIdentity) { _,_ in expandedFolders=[];search="";folderEdit=nil;moveRequest=nil;pendingDeletion=nil }
         .sheet(item:$folderEdit) { edit in
             FolderNameSheet(original:edit.folder?.name ?? "",title:edit.folder==nil ? "新建文件夹" : "重命名文件夹") { name in
                 if let folder=edit.folder { return model.renameProgramFolder(folder.id,to:name) }
                 guard let id=model.createProgramFolder(name) else { return false }
                 if let program=edit.movingProgram { model.moveProgram(program,toFolder:id) }
-                collapsed.remove(id);return true
+                expandedFolders.insert(id);return true
             }
         }
         .sheet(item:$moveRequest) { program in
             ProgramMoveSheet(program:program,folders:model.workspace.programFolders,current:model.workspace.programFolderAssignments[program.id]) { target in
                 guard model.moveProgram(program.id,toFolder:target) else { return false }
-                if let target=target { collapsed.remove(target) };return true
+                if let target=target { expandedFolders.insert(target) };return true
             } onNew:{
                 // Let the first sheet finish before presenting the name form.
                 moveRequest=nil
@@ -147,7 +148,7 @@ struct ProgramLibraryView:View {
                 switch request {
                 case .programs(let programs): model.deletePrograms(Set(programs.map(\.id)),archive:false)
                 case .folder(let folder):
-                    model.removeProgramFolder(folder.id);collapsed.remove(folder.id)
+                    model.removeProgramFolder(folder.id);expandedFolders.remove(folder.id)
                 }
             }
         } message:{ request in Text(request.message) }

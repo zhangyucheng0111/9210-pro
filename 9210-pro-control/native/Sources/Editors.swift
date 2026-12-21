@@ -53,6 +53,13 @@ struct StepFields: View {
         })
     }
     var body: some View {
+        if manual && (event==1 || event==2) {
+            auxiliaryFields
+        } else {
+            inspector
+        }
+    }
+    private var inspector:some View {
         VStack(alignment:.leading,spacing:14) {
             if event == 5 {
                 pair {
@@ -130,10 +137,10 @@ struct StepFields: View {
                     field("震荡频率","oscillation_frequency")
                 }
             }
-            if [3,4,5].contains(event) { auxiliaryFields }
+            if !StepAuxiliary.ids(for:event).isEmpty { auxiliaryFields }
             if [1,3,4,5].contains(event) {
                 Divider()
-                field("抬升高度","raise_height",unit:"mm")
+                field(event==1 ? "装头位置上移" : "抬升高度","raise_height",unit:"mm")
             }
             if [3,4,5,9].contains(event) {
                 DisclosureGroup("参数说明") {
@@ -142,7 +149,7 @@ struct StepFields: View {
                             Text("混匀后实际吸液量为体积加补偿；合计不大于 0 时不吸液。")
                         }
                         if raw.array("auxiliary_functions").contains(where:{ $0.integer("id")==4 }) {
-                            Text("吹样前先上抬，到位后再等待。上抬和等待可分别设为 0，跳过对应动作。")
+                            Text("吹样前先上抬，到位后由 Mac 计时。上抬填 0 时原位等待，等待填 0 时跳过计时。")
                         }
                         if [3,4,5].contains(event) {
                             let motionContext=manual ? "手动" : "程序"
@@ -192,10 +199,21 @@ struct StepFields: View {
                 auxiliaryGroup(auxiliaryName(row),remove:{ removeAuxiliary(index) }) {
                     if (1...4).contains(id) {
                         auxiliaryValue(auxiliaryName(row),text:auxiliaryDoseBinding(index),rule:auxiliaryParameterRule(id),unit:id==1 ? "秒" : "µL")
+                    } else if id==5 {
+                        let plate=plates.first { $0.plateID==raw.integer("plate_number") } ?? [:]
+                        Text(plate.liftTargetText).foregroundStyle(.secondary)
                     } else {
                         Text("使用台面预设").foregroundStyle(.secondary)
                     }
                 } details:{
+                    if id==2 {
+                        Text("前吸沿用上一步的抬升高度。目标板位要求更高时按较高位置前吸，无可用高度时回到 Z0。")
+                            .font(StudioTypography.caption).foregroundStyle(.secondary)
+                    }
+                    if id==5 && (event==1 || event==2) {
+                        Text("使用当前板位的绝对 Z。请确认抬升后能越过沿途耗材。")
+                            .font(StudioTypography.caption).foregroundStyle(.secondary)
+                    }
                     if id==4 {
                         auxiliaryDetails {
                             auxiliaryDetail("吹样前上抬",text:auxiliaryDoseBinding(index,key:DeferredBlowout.liftKey),rule:.decimal(min:0,allowEmpty:true),unit:"mm")
@@ -271,7 +289,7 @@ struct StepFields: View {
     private var auxiliaryNames:[Int:String] { [1:"悬停",2:"前吸空气",3:"后吸空气",4:"吹样",5:"完成后抬升",6:"靠左壁",7:"靠右壁",8:"贴左壁",9:"贴右壁"] }
     private var auxiliaryCodes:[Int:String] { [1:"Hover",2:"Front_Suction_Volume",3:"Rear_Suction_Volume",4:"Blow_Sample",5:"Gradient",6:"AgainstXLeft",7:"AgainstXRight",8:"AdherentXLeft",9:"AdherentXRight"] }
     private var availableAuxiliaryIDs:[Int] {
-        let supported=event == 3 ? [1,2,3,5] : event == 4 ? [1,3,4,5,6,7,8,9] : [1,2,3,4,5]
+        let supported=StepAuxiliary.ids(for:event)
         let existing=Set(raw.array("auxiliary_functions").map { $0.integer("id") })
         return supported.filter { !existing.contains($0) }
     }
@@ -363,7 +381,7 @@ struct AuxiliaryEditor: View {
     @State private var selected=1
     let names=[1:"悬停",2:"前吸空气",3:"后吸空气",4:"吹样",5:"完成后抬升",6:"靠左壁",7:"靠右壁",8:"贴左壁",9:"贴右壁"]
     let codes=[1:"Hover",2:"Front_Suction_Volume",3:"Rear_Suction_Volume",4:"Blow_Sample",5:"Gradient",6:"AgainstXLeft",7:"AgainstXRight",8:"AdherentXLeft",9:"AdherentXRight"]
-    var options:[Int] { event == 3 ? [1,2,3,5] : event == 4 ? [1,3,4,5,6,7,8,9] : [1,2,3,4,5] }
+    var options:[Int] { StepAuxiliary.ids(for:event) }
     var conflictingWallPositions:Bool { rows.filter { (6...9).contains($0.integer("id")) }.count>1 }
     var invalidParameters:Bool {
         rows.contains { row in
@@ -375,7 +393,7 @@ struct AuxiliaryEditor: View {
     var body: some View {
         VStack(alignment:.leading,spacing:18) {
             Text("辅助段").font(StudioTypography.pageTitle)
-            Text("体积为 µL，悬停为秒。空气段和吹样量为 0 时不执行该段；抬升和贴壁位置沿用所选台面的配置。").font(.system(size:12)).foregroundStyle(Style.muted)
+            Text("体积为 µL。悬停和吹样前等待以秒计，最多三位小数。模拟也按实际时间等待。").font(.system(size:12)).foregroundStyle(Style.muted)
             ForEach(Array(rows.enumerated()),id:\.offset) { index,row in
                 HStack {
                     Text(names[row.integer("id")] ?? row.text("auxiliary_functions")).frame(width:100,alignment:.leading)

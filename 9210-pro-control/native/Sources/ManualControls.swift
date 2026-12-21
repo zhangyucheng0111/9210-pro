@@ -12,6 +12,8 @@ struct ManualControlSettings: Equatable {
     var tableID: Int = 8
     var loadPlate: Int = 0
     var unloadPlate: Int = 0
+    var liftAfterLoad=false
+    var liftAfterUnload=false
     var loadGear: Int = 1
     var unloadGear: Int = 1
     var loadRow: Int = 0
@@ -29,6 +31,7 @@ struct ManualControlSettings: Equatable {
 
     var saved: JSONObject {
         ["tableID":tableID,"loadPlate":loadPlate,"unloadPlate":unloadPlate,"loadGear":loadGear,"unloadGear":unloadGear,
+         "liftAfterLoad":liftAfterLoad,"liftAfterUnload":liftAfterUnload,
          "loadRow":loadRow,"loadColumn":loadColumn,"unloadRow":unloadRow,"unloadColumn":unloadColumn,
          "segmentedPlate":segmentedPlate,"segmentedRow":segmentedRow,"segmentedColumn":segmentedColumn,
          "motionSpeeds":motionSpeeds.mapValues(\.saved),"liquidSteps":liquidSteps.mapValues(\.raw)]
@@ -62,13 +65,23 @@ struct ManualControlSettings: Equatable {
             }
         } else { liquidSteps=[:] }
         return ManualControlSettings(tableID:integer("tableID",default:0),loadPlate:integer("loadPlate",default:0),
-                                     unloadPlate:integer("unloadPlate",default:0),loadGear:integer("loadGear",default:1),
+                                     unloadPlate:integer("unloadPlate",default:0),liftAfterLoad:raw["liftAfterLoad"] as? Bool ?? false,
+                                     liftAfterUnload:raw["liftAfterUnload"] as? Bool ?? false,loadGear:integer("loadGear",default:1),
                                      unloadGear:integer("unloadGear",default:1),loadRow:integer("loadRow",default:0),
                                      loadColumn:integer("loadColumn",default:0),unloadRow:integer("unloadRow",default:0),
                                      unloadColumn:integer("unloadColumn",default:0),segmentedPlate:integer("segmentedPlate",default:0),
                                      segmentedRow:integer("segmentedRow",default:0),segmentedColumn:integer("segmentedColumn",default:0),motionSpeeds:speeds,liquidSteps:liquidSteps)
     }
     private static let invalidSpeed=ProgramSpeed(gear:-1,acceleration:-1,speed:-1)
+
+    func tipStep(event:Int)->Step {
+        var step=Step.blank(event)
+        step.raw["plate_number"]=event==1 ? loadPlate : unloadPlate
+        if event==1 ? liftAfterLoad : liftAfterUnload {
+            step.raw["auxiliary_functions"]=[["id":5,"assistEvent":"Gradient","auxiliary_functions":"完成后抬升","mDose":"1"]]
+        }
+        return step
+    }
 
     func liquidRaw(event:Int,workspace:Workspace)->JSONObject {
         if let draft=liquidSteps["\(tableID):\(event)"] { return draft.raw }
@@ -184,8 +197,7 @@ extension Compiler {
         var program=Program.blank(name:event==1 ? "手动装头" : "手动卸头",range:headRange,table:settings.tableID)
         let types=event==1 ? ["XSpeed","YSpeed","ZSpeed","LoadSecondSpeed"] : ["XSpeed","YSpeed","ZSpeed","UnLoadSpeed"]
         program.motionSpeeds=try settings.resolvedMotionSpeeds(workspace:workspace,types:types)
-        var step=Step.blank(event)
-        step.raw["plate_number"]=number
+        var step=settings.tipStep(event:event)
         step.raw=WellAddress.set(step.raw,row:row,column:column,rows:rows,columns:columns)
         return try compile(step,program:program)
     }

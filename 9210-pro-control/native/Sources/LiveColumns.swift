@@ -6,10 +6,11 @@ import AppKit
 struct LiveProgramColumns<Left:View,Center:View,Right:View>:View {
     @Binding var leftWidth:Double
     @Binding var rightWidth:Double
+    var libraryHidden=false
     let left:Left,center:Center,right:Right
     var body:some View {
         LiveColumns(leftWidth:$leftWidth,rightWidth:$rightWidth,leftMinimum:224,centerMinimum:380,rightMinimum:320,
-                    leftLabel:"调整程序列表宽度",left:left,center:center,right:right)
+                    leftLabel:"调整程序列表宽度",hideLeading:libraryHidden,left:left,center:center,right:right)
     }
 }
 
@@ -28,6 +29,7 @@ private struct LiveColumns<Left:View,Center:View,Right:View>:NSViewRepresentable
     @Binding var leftWidth:Double
     let rightWidth:Binding<Double>?
     let leftMinimum:Double,centerMinimum:Double,rightMinimum:Double,leftLabel:String
+    var hideLeading=false
     let left:Left,center:Center,right:Right
     @Environment(\.isEnabled) private var enabled
     @Environment(\.colorScheme) private var colorScheme
@@ -51,7 +53,7 @@ private struct LiveColumns<Left:View,Center:View,Right:View>:NSViewRepresentable
         view.trailing?.rootView=content(right)
         view.onLeftCommit={ width in if leftWidth != width { leftWidth=width } }
         view.onRightCommit={ width in if let value=rightWidth,value.wrappedValue != width { value.wrappedValue=width } }
-        view.configure(left:leftWidth,right:rightWidth?.wrappedValue ?? 0,enabled:enabled)
+        view.configure(left:leftWidth,right:rightWidth?.wrappedValue ?? 0,enabled:enabled,hideLeading:hideLeading)
     }
 }
 
@@ -84,27 +86,30 @@ final class PaneLayoutView:NSView {
         }
     }
     required init?(coder:NSCoder) { fatalError("init(coder:) has not been implemented") }
-    func configure(left:Double,right:Double,enabled:Bool) {
+    func configure(left:Double,right:Double,enabled:Bool,hideLeading:Bool=false) {
         leftDivider.enabled=enabled;rightDivider.enabled=enabled
-        guard left != savedLeft || right != savedRight else { return }
+        guard left != savedLeft || right != savedRight || leading.isHidden != hideLeading else { return }
+        leading.isHidden=hideLeading;leftDivider.isHidden=hideLeading
         savedLeft=left;savedRight=right
         needsLayout=true
     }
     override func layout() { super.layout();placePanes() }
     private func placePanes() {
-        let handle=8.0, three=trailing != nil, gaps=three ? handle*2 : handle
+        let handle=8.0, three=trailing != nil, leftGap=leading.isHidden ? 0.0 : handle
+        let gaps=leftGap+(three ? handle : 0)
         let w=bounds.width,h=bounds.height
-        let l=min(max(liveLeft ?? savedLeft,leftMinimum),max(leftMinimum,w-gaps-centerMinimum-rightMinimum))
+        let l=leading.isHidden ? 0 : min(max(liveLeft ?? savedLeft,leftMinimum),max(leftMinimum,w-gaps-centerMinimum-rightMinimum))
         let r=three ? min(max(liveRight ?? savedRight,rightMinimum),max(rightMinimum,w-l-gaps-centerMinimum)) : 0
         let c=max(0,w-l-r-gaps)
         func place(_ view:NSView,_ x:Double,_ width:Double) {
             let rect=NSRect(x:x,y:0,width:width,height:h)
             if view.frame != rect { view.frame=rect }
         }
-        place(leading,0,l);place(leftDivider,l,handle);place(middle,l+handle,c)
+        if !leading.isHidden { place(leading,0,l);place(leftDivider,l,handle) }
+        place(middle,l+leftGap,c)
         leftDivider.actual=l;leftDivider.minimum=leftMinimum;leftDivider.maximum=max(leftMinimum,w-r-gaps-centerMinimum)
         if let trailing=trailing {
-            place(rightDivider,l+handle+c,handle);place(trailing,l+handle+c+handle,r)
+            place(rightDivider,l+leftGap+c,handle);place(trailing,l+leftGap+c+handle,r)
             rightDivider.actual=r;rightDivider.minimum=rightMinimum;rightDivider.maximum=max(rightMinimum,w-l-gaps-centerMinimum)
         }
     }
