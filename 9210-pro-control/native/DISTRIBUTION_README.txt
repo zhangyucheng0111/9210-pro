@@ -15,6 +15,15 @@
   Intel 处理器选 Intel 包。Universal 包（如有提供）适用两种芯片。
 • 本版在 Apple Silicon 上检查了界面。Intel 及 macOS 14/15 尚未实机验证。
 
+本机命令行导入（可选）
+先打开软件，再在终端执行以下命令。按实际位置修改应用路径和文件名。
+  "/Applications/9210 Pro Control.app/Contents/MacOS/9210ProControl" --ctl check program.json
+  "/Applications/9210 Pro Control.app/Contents/MacOS/9210ProControl" --ctl import program.json
+使用“导出所选程序”生成的文件。check 只检查，import 追加并保存，不执行程序。
+若仅修改单个程序的步骤，可用 --ctl update-steps 原文件.json 修改后.json。
+原文件须与当前程序和板位一致。更新前自动备份工作区。忙碌或暂停时不能导入。
+只使用可信程序，运行前核对板位、耗材、实际高度和移动路径。
+
 连接工作站
 默认打开软件会查找 XLBLE（也识别 XBLE），成功后记住该设备。
 在“连接…”中可以关闭启动自动连接，或点“更换设备”选择其他工作站。

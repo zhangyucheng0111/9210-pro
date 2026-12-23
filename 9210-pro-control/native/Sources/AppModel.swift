@@ -138,12 +138,18 @@ struct ConsoleEntry: Identifiable {
         }
     }
 
+    static var defaultDataDirectory:URL {
+        FileManager.default.urls(for:.applicationSupportDirectory,in:.userDomainMask)[0]
+            .appendingPathComponent("9210 Pro Control",isDirectory:true)
+    }
+    private(set) var workspaceLoadedSafely=true
+
     init() {
         let resources = Bundle.main.resourceURL!
         schema = try! CommandSchema(url:resources.appendingPathComponent("command_schema.json"))
         let args=CommandLine.arguments
         if let i=args.firstIndex(of:"--workspace"),args.indices.contains(i+1) { dataDirectory=URL(fileURLWithPath:args[i+1],isDirectory:true) }
-        else { dataDirectory=FileManager.default.urls(for:.applicationSupportDirectory,in:.userDomainMask)[0].appendingPathComponent("9210 Pro Control",isDirectory:true) }
+        else { dataDirectory=Self.defaultDataDirectory }
         let seeds = try! Workspace.load(directory:resources.appendingPathComponent("dataJson"))
         workspace=seeds
         var restoredSelection: String?
@@ -154,7 +160,7 @@ struct ConsoleEntry: Identifiable {
                 guard let d=try jsonObject(Data(contentsOf:file)) as? JSONObject else { throw ControlError.invalid("保存的工作区格式错误") }
                 workspace=try Workspace.restore(d);loaded=true
                 restoredSelection=d["selection"] as? String
-            } catch { self.error="本地工作区读取失败，已展示初始方案；原保存文件保留。\n\(error.localizedDescription)" }
+            } catch { workspaceLoadedSafely=false;self.error="本地工作区读取失败，已展示初始方案；原保存文件保留。\n\(error.localizedDescription)" }
         }
         if let id=restoredSelection,workspace.programs.contains(where:{ $0.id == id }) { selection=id }
         else if loaded { selection=workspace.programs.first?.id }
@@ -613,6 +619,24 @@ struct ConsoleEntry: Identifiable {
             try data.write(to:url,options:.atomic)
             notice="已导出 \(ids.count) 个程序"
         } catch { self.error="导出程序失败：\(error.localizedDescription)" }
+    }
+    // Serialize behind queued saves. Publish the new model only after the atomic
+    // disk write succeeds, so a failed CLI request leaves the editor intact.
+    func commitProgramImport(_ next:Workspace,selecting id:String,backup:Bool) throws -> URL? {
+        let backupURL=backup ? dataDirectory.appendingPathComponent("workspace-backup-\(UUID().uuidString).json") : nil
+        if let backupURL { try writer.writeAndWait(workspace.saved(selecting:selection),to:backupURL) }
+        try writer.writeAndWait(next.saved(selecting:id),to:dataDirectory.appendingPathComponent("workspace.json"))
+        saveTask?.cancel()
+        saveTask=nil
+        saveRevision+=1
+        workspace=next
+        selection=id
+        selectStep(program?.steps.first?.id)
+        undoHistory=[]
+        redoHistory=[]
+        invalidateCompilation()
+        saveStatus="已保存 · 自动保存开启"
+        return backupURL
     }
     func importPrograms() {
         guard !programLibraryLocked else { return }

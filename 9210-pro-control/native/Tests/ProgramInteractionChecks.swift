@@ -277,6 +277,49 @@ import Foundation
         let reopened=AppModel()
         try check(order(in:nil,workspace:reopened.workspace)==[pLoop.id,pSegment.id] && order(in:dragFolder,workspace:reopened.workspace)==[pA.id],"root order, folder order and moved membership survive reopening")
         try check(reopened.workspace.programFolders.map(\.id)==folderOrder && reopened.workspace.programFolderAssignments[pB.id]==folder && reopened.workspace.programFolders.first(where:{ $0.id==folder })?.name=="Group 20","folder order, names and memberships survive workspace reload")
+        // Local requests validate against a copy, serialize through the same
+        // autosave writer and never dispatch to the instrument.
+        var source=program("CLI fixture",[action(3,"5")])
+        source.steps[0].raw["remark"]="original"
+        reopened.workspace.programs.append(source)
+        try check(reopened.workspace.moveProgram(source.id,toFolder:folder),"CLI fixture assigned to a folder")
+        reopened.select(source.id)
+        try reopened.flush()
+        let url=reopened.dataDirectory.appendingPathComponent("workspace.json")
+        let baseline=try Data(contentsOf:url)
+        let initial=try reopened.workspace.exportPrograms([source.id])
+        var revised=reopened.workspace
+        revised.programs[revised.programs.count-1].steps[0].raw["remark"]="revised"
+        let changed=try revised.exportPrograms([source.id])
+        func reject(_ request:ProgramRequest,_ label:String) throws {
+            let before=try Data(contentsOf:url),modelBefore=try fingerprint(reopened.workspace.saved)
+            var failed=false
+            do { _=try reopened.receivePrograms(request) } catch { failed=true }
+            try check(failed && (try Data(contentsOf:url))==before && (try fingerprint(reopened.workspace.saved))==modelBefore,label)
+        }
+        let preview=try reopened.receivePrograms(ProgramRequest(operation:.check,archive:changed))
+        try check(preview.array("programs").first?.integer("actions")==1 && (try Data(contentsOf:url))==baseline,"CLI preview never writes")
+        try reject(ProgramRequest(operation:.import,archive:Data("{}".utf8)),"malformed import is atomic")
+        try reject(ProgramRequest(operation:.import,archive:initial,deadline:.distantPast),"expired request never applies")
+        reopened.isRunning=true
+        reopened.paused=true
+        try reject(ProgramRequest(operation:.import,archive:initial),"paused run blocks import")
+        reopened.paused=false
+        reopened.isRunning=false
+        var invalid=revised
+        invalid.programs[invalid.programs.count-1].steps[0].raw["plate_number"]=99
+        try reject(ProgramRequest(operation:.import,archive:invalid.exportPrograms([source.id,pB.id])),"invalid step blocks entire batch")
+        let update=ProgramRequest(operation:.updateSteps,archive:changed,original:initial)
+        let updated=try reopened.receivePrograms(update)
+        let backupURL=reopened.dataDirectory.appendingPathComponent(updated.text("backup"))
+        try check(try fingerprint(jsonObject(Data(contentsOf:backupURL)))==fingerprint(jsonObject(baseline)),"backup precedes step update")
+        try check(reopened.program?.id==source.id && reopened.step?.id==source.steps[0].id && reopened.step?.raw.text("remark")=="revised","updates preserve program and row IDs")
+        try reject(update,"stale base cannot overwrite newer work")
+        let appended=try reopened.receivePrograms(ProgramRequest(operation:.import,archive:initial))
+        let addedID=appended.array("programs").first?.text("id")
+        try check(addedID != source.id && addedID==reopened.selection && reopened.workspace.programFolderAssignments[addedID ?? ""]==folder,"import appends and keeps folder")
+        let persisted=AppModel()
+        try check(persisted.program?.id==addedID && persisted.workspace.programs.count==revised.programs.count+1 && !persisted.bluetooth.hasStartedBluetooth,"success is durable without Bluetooth")
         print("PASS \(checks) program interaction checks, frozen execution snapshots, program locks and isolated editing")
     }
 }

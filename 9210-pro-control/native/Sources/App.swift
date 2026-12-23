@@ -6,17 +6,35 @@ import AppKit
     func applicationShouldTerminateAfterLastWindowClosed(_ sender:NSApplication) -> Bool { true }
     func applicationShouldTerminate(_ sender:NSApplication) -> NSApplication.TerminateReply {
         guard let model=model else { return .terminateNow }
-        if !model.isRunning && !model.manualBusy && !model.isStopping { do { try model.flush();return .terminateNow } catch { let alert=NSAlert();alert.messageText="保存失败";alert.informativeText=error.localizedDescription;alert.runModal();return .terminateCancel } }
+        if !model.isRunning && !model.manualBusy && !model.isStopping { do { try model.flush();LocalProgramImport.stop();return .terminateNow } catch { let alert=NSAlert();alert.messageText="保存失败";alert.informativeText=error.localizedDescription;alert.runModal();return .terminateCancel } }
         let alert=NSAlert();alert.messageText="工作站操作仍在进行";alert.informativeText="先停止操作，再退出。";alert.addButton(withTitle:"返回操作");alert.addButton(withTitle:"停止操作")
         if alert.runModal() == .alertSecondButtonReturn { model.stop() }
         return .terminateCancel
     }
 }
-@main struct PipetterApp: App {
+@main struct EntryPoint {
+    @MainActor static func main() {
+        if CommandLine.arguments.dropFirst().first=="--ctl" {
+            exit(LocalProgramImport.client(Array(CommandLine.arguments.dropFirst(2))))
+        }
+        PipetterApp.main()
+    }
+}
+struct PipetterApp: App {
     @NSApplicationDelegateAdaptor(AppDelegate.self) var delegate
     @StateObject private var model=AppModel()
     var body: some Scene {
-        WindowGroup("9210 Pro") { MainView(model:model).onAppear { delegate.model=model;model.startBluetoothOnLaunch();NSApp.activate(ignoringOtherApps:true) } }
+        WindowGroup("9210 Pro") {
+            MainView(model:model).onAppear {
+                delegate.model=model
+                if model.workspaceLoadedSafely {
+                    do { try LocalProgramImport.start(model) }
+                    catch { model.notice=error.localizedDescription }
+                }
+                model.startBluetoothOnLaunch()
+                NSApp.activate(ignoringOtherApps:true)
+            }
+        }
             .windowStyle(.hiddenTitleBar)
             .defaultSize(width:1380,height:880)
             .commands {

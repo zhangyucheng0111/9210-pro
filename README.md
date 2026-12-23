@@ -4,7 +4,26 @@
 
 双击 **[Start_Mac.command](Start_Mac.command)**，或打开 **[9210 Pro Control.app](Mac/9210%20Pro%20Control.app)**。默认进入模拟模式；模拟运行生成指令和记录，供检查步骤、参数与顺序。实机动作需要切换到设备模式并连接工作站。
 
-当前版本为 **[v1.0.7，构建 44](https://github.com/zhangyucheng0111/9210-pro/releases/tag/v1.0.7)**。
+当前版本为 **[v1.0.8，构建 45](https://github.com/zhangyucheng0111/9210-pro/releases/tag/v1.0.8)**。
+
+### 本机导入程序（v1.0.8）
+
+先打开 9210 Pro Control。源码目录中的 `./9210ctl` 默认调用 /Applications 下的应用，可通过 `PIPETTER_APP` 指定其他位置。只下载安装包时，也可以在终端设置以下别名。
+
+```bash
+alias 9210ctl='"/Applications/9210 Pro Control.app/Contents/MacOS/9210ProControl" --ctl'
+9210ctl check program.json
+9210ctl import program.json
+9210ctl update-steps original.json revised.json
+```
+
+- 使用「程序库 → 更多 → 导出所选程序」生成的 `9210-mac-programs-v1` 文件。检查和导入均在软件当前工作区副本上解析板位、展开循环并编译全部程序。空程序、无效动作或设备忙时请求会失败。检查不保存，不能验证实物净空、枪头数量或标定。
+- `import` 追加程序，沿用归档中的文件夹，重名自动区分，不覆盖旧程序。返回 JSON 中的 `addedTables` 列出新增板位，实机运行前需复核位置。
+- `update-steps` 用于修改单个现有程序。保留导出的原文件，在副本中修改步骤。原文件必须与当前程序、文件夹、板位完全一致。更新保留程序 ID、名称、量程、速度和文件夹，并先保存完整工作区备份。返回值 `backup` 为备份文件名。
+- 接口只接受本机当前用户的程序文件，不监听网络，不提供启动运行、连接或控制仪器的命令。操作时请先结束编辑并关闭弹窗。请只导入可信文件。请求编码后限 16 MiB。成功时返回 JSON 并以 0 退出。未收到结果时请先核对程序库，避免重复导入。
+- 如需在不自动连接设备的情况下启动已关闭的软件，使用 `open "/Applications/9210 Pro Control.app" --args --no-auto-connect`。隔离测试时，软件启动及命令行操作均须在各自参数前加 `--workspace 目录`（命令行放在 `--ctl` 后）。
+
+### v1.0.7 程序库和步骤编辑
 
 - 启动时收起程序库，保留上次选中的程序。点击程序名称左侧的「程序库」展开，再点一次收起。搜索会展开匹配项。
 - 在步骤表右键可直接复制、上移、下移或删除步骤。按住 ⌘ 多选或 ⇧ 连选，在选区内右键可整组操作。右键其他行只操作那一行。用「复制到剪贴板」和「粘贴到所选步骤后」可以跨程序复制。
@@ -60,7 +79,7 @@ v0.8.6 已将确认的浅色原生设计正式采用到主应用，旧版及预�
 
 v0.8.5 的零体积与混匀后置空气字段修复继续保留；20／1000µL量程的模拟指令量值检查见 [历史量值验证](mac-review-20261115/UPDATE_0.8.5.md)。模拟核对软件路径与指令换算，实际液量精度仍需实机测量。
 
-分发包最低支持 macOS 14，按芯片下载对应的 ZIP。包内含独立应用和迁移说明。安装包未经过 Apple 公证，Intel 和 macOS 14／15 尚未进行界面实测。自定义程序和本机参数可通过工作区 JSON 迁移。[Apple 芯片版](https://github.com/zhangyucheng0111/9210-pro/releases/download/v1.0.7/9210-Pro-Control-1.0.7-Mac-AppleSilicon.zip) · [Intel 版](https://github.com/zhangyucheng0111/9210-pro/releases/download/v1.0.7/9210-Pro-Control-1.0.7-Mac-Intel.zip) · [SHA-256 校验文件](https://github.com/zhangyucheng0111/9210-pro/releases/tag/v1.0.7)
+分发包最低支持 macOS 14，按芯片下载对应的 ZIP。包内含独立应用和迁移说明。安装包未经过 Apple 公证，Intel 和 macOS 14／15 尚未进行界面实测。自定义程序和本机参数可通过工作区 JSON 迁移。[Apple 芯片版](https://github.com/zhangyucheng0111/9210-pro/releases/download/v1.0.8/9210-Pro-Control-1.0.8-Mac-AppleSilicon.zip) · [Intel 版](https://github.com/zhangyucheng0111/9210-pro/releases/download/v1.0.8/9210-Pro-Control-1.0.8-Mac-Intel.zip) · [SHA-256 校验文件](https://github.com/zhangyucheng0111/9210-pro/releases/tag/v1.0.8)
 
 v0.6.1已通过arm64构建、签名及[独立界面验收](9210-pro-control/native/Tests/ui-verification-0.6.1.json)。当时核查界面功能、参数计算、最终发送字节与执行回执的对应关系：核心7,838项、速度2,858项、指令240项及模型126项通过；原169个动作全部可编译，121条历史指令精确匹配保留。详见 [v0.6.1更新说明](mac-review-20261115/UPDATE_0.6.1.md)。
 
