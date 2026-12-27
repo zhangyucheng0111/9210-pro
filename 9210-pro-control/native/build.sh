@@ -21,11 +21,13 @@ cat > "$OUTPUT/Contents/Info.plist" <<'PLIST'
 <key>CFBundleDisplayName</key><string>9210 Pro Control</string>
 <key>CFBundleExecutable</key><string>9210ProControl</string>
 <key>CFBundlePackageType</key><string>APPL</string>
-<key>CFBundleShortVersionString</key><string>1.0.8</string>
-<key>CFBundleVersion</key><string>45</string>
+<key>CFBundleShortVersionString</key><string>1.5.0</string>
+<key>CFBundleVersion</key><string>54</string>
 <key>LSMinimumSystemVersion</key><string>14.0</string>
 <key>NSPrincipalClass</key><string>NSApplication</string>
 <key>NSHighResolutionCapable</key><true/>
+<key>NSMicrophoneUsageDescription</key><string>点麦克风时采集语音，在本机转成助手输入文字。应用不保存录音。</string>
+<key>NSSpeechRecognitionUsageDescription</key><string>在本机识别普通话并填入助手输入框。核对后由你手动发送文字。</string>
 <key>NSBluetoothAlwaysUsageDescription</key><string>连接您的 9210 Pro 移液工作站，读取设备状态并执行您启动的移液方案。</string>
 </dict></plist>
 PLIST

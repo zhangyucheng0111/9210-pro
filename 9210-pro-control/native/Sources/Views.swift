@@ -67,6 +67,7 @@ private struct StudioPages:NSViewRepresentable {
 }
 
 struct MainView: View {
+    @Environment(\.openWindow) private var openWindow
     @ObservedObject var model:AppModel
     @ObservedObject var bluetooth:BluetoothController
     @State private var tab=StudioPage.program
@@ -121,6 +122,9 @@ struct MainView: View {
                     navigation(icons:false)
                 }
                 Spacer(minLength:4)
+                Button { openWindow(id:"ai-assistant") } label:{
+                    Label("AI 助手",systemImage:"sparkles").fixedSize()
+                }.buttonStyle(StudioButtonStyle()).help("AI 程序助手 ⇧⌘I")
                 Rectangle().fill(Style.line).frame(width:1,height:20)
                 HStack(spacing:7) {
                     Circle().fill(bluetooth.ready ? accent.fill : Color.secondary.opacity(0.55)).frame(width:7,height:7)

@@ -96,7 +96,7 @@ def check_layout(release):
     require({p.name for p in contents.iterdir()} == {"Info.plist", "MacOS", "Resources", "_CodeSignature"}, "Unexpected or missing bundle contents")
     require({p.name for p in (contents / "MacOS").iterdir()} == {EXECUTABLE}, "Unexpected executable/helper payload")
     require({p.name for p in (contents / "_CodeSignature").iterdir()} == {"CodeResources"}, "Unexpected signature payload")
-    private_names = {"workspace.json", "bluetooth.json", "runs", "logs", "communication", "manual-actions"}
+    private_names = {"workspace.json", "bluetooth.json", "ai-providers.json", "runs", "logs", "communication", "manual-actions"}
     for path in release.rglob("*"):
         require(not path.is_symlink(), f"Extracted bundle contains a symlink: {path.name}")
         require(path.name.casefold() not in private_names, f"User data was included: {path.relative_to(release)}")
@@ -156,6 +156,8 @@ def verify(archive, arch):
         require(info.get("CFBundlePackageType") == "APPL" and info.get("CFBundleExecutable") == EXECUTABLE, "Bundle executable metadata mismatch")
         require(info.get("LSMinimumSystemVersion") == MINIMUM_SYSTEM, "Info.plist minimum macOS mismatch")
         require(bool(info.get("NSBluetoothAlwaysUsageDescription")), "Bluetooth permission explanation is missing")
+        require(bool(info.get("NSMicrophoneUsageDescription")), "Microphone permission explanation is missing")
+        require(bool(info.get("NSSpeechRecognitionUsageDescription")), "Speech recognition permission explanation is missing")
         command("/usr/bin/codesign", "--verify", "--deep", "--strict", str(app))
         signing = command("/usr/bin/codesign", "-d", "--verbose=4", str(app))
         metadata = "\n".join(signing)

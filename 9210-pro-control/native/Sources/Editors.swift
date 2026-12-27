@@ -286,14 +286,13 @@ struct StepFields: View {
             Text(unit).foregroundStyle(Color.primary.opacity(0.7)).frame(width:26,alignment:.leading)
         }
     }
-    private var auxiliaryNames:[Int:String] { [1:"悬停",2:"前吸空气",3:"后吸空气",4:"吹样",5:"完成后抬升",6:"靠左壁",7:"靠右壁",8:"贴左壁",9:"贴右壁"] }
-    private var auxiliaryCodes:[Int:String] { [1:"Hover",2:"Front_Suction_Volume",3:"Rear_Suction_Volume",4:"Blow_Sample",5:"Gradient",6:"AgainstXLeft",7:"AgainstXRight",8:"AdherentXLeft",9:"AdherentXRight"] }
+    private let auxiliaryNames=Step.auxiliaryNames
     private var availableAuxiliaryIDs:[Int] {
         let supported=StepAuxiliary.ids(for:event)
         let existing=Set(raw.array("auxiliary_functions").map { $0.integer("id") })
         return supported.filter { !existing.contains($0) }
     }
-    private func auxiliaryParameterRule(_ id:Int)->NumericRule { .decimal(min:0,max:id==1 ? 65.535 : nil) }
+    private func auxiliaryParameterRule(_ id:Int)->NumericRule { NumericRules.auxiliary(id) }
     private func auxiliaryDoseBinding(_ index:Int,key:String="mDose")->Binding<String> {
         Binding(get:{
             let rows=raw.array("auxiliary_functions")
@@ -308,8 +307,7 @@ struct StepFields: View {
     private func addAuxiliary(_ id:Int) {
         guard availableAuxiliaryIDs.contains(id) else { return }
         var rows=raw.array("auxiliary_functions")
-        if (6...9).contains(id) { rows.removeAll { (6...9).contains($0.integer("id")) } }
-        rows.append(["id":id,"assistEvent":auxiliaryCodes[id] ?? "","auxiliary_functions":auxiliaryNames[id] ?? "","mDose":Step.defaultAuxiliaryDose(id,range:range)])
+        Step.addAuxiliary(id,to:&rows,range:range)
         raw["auxiliary_functions"]=rows
     }
     private func removeAuxiliary(_ index:Int) {
@@ -360,10 +358,7 @@ struct StepFields: View {
         }.frame(minHeight:30)
     }
     private func fieldRule(_ key:String)->NumericRule {
-        if key=="dose" { return .decimal(min:Double.leastNonzeroMagnitude,max:Double(range)) }
-        if key=="dose_after_mix" { return .decimal(min:0,max:Double(range)) }
-        if key=="p_speed" { return .integer(min:range==1000 ? 7 : 1,max:255) }
-        return NumericRules.step(key:key)
+        NumericRules.editor(key,range:range)
     }
 }
 extension Dictionary where Key==String,Value==Any {
@@ -379,8 +374,7 @@ struct AuxiliaryEditor: View {
     let onCancel:()->Void
     @State private var rows:[JSONObject]=[]
     @State private var selected=1
-    let names=[1:"悬停",2:"前吸空气",3:"后吸空气",4:"吹样",5:"完成后抬升",6:"靠左壁",7:"靠右壁",8:"贴左壁",9:"贴右壁"]
-    let codes=[1:"Hover",2:"Front_Suction_Volume",3:"Rear_Suction_Volume",4:"Blow_Sample",5:"Gradient",6:"AgainstXLeft",7:"AgainstXRight",8:"AdherentXLeft",9:"AdherentXRight"]
+    let names=Step.auxiliaryNames
     var options:[Int] { StepAuxiliary.ids(for:event) }
     var conflictingWallPositions:Bool { rows.filter { (6...9).contains($0.integer("id")) }.count>1 }
     var invalidParameters:Bool {
@@ -389,7 +383,7 @@ struct AuxiliaryEditor: View {
             return (1...4).contains(id) && !parameterRule(id).isValid(row.text("mDose","0"))
         }
     }
-    private func parameterRule(_ id:Int)->NumericRule { .decimal(min:0,max:id==1 ? 65.535 : nil) }
+    private func parameterRule(_ id:Int)->NumericRule { NumericRules.auxiliary(id) }
     var body: some View {
         VStack(alignment:.leading,spacing:18) {
             Text("辅助段").font(StudioTypography.pageTitle)
@@ -409,8 +403,7 @@ struct AuxiliaryEditor: View {
             HStack {
                 Picker("添加",selection:$selected) { ForEach(options,id:\.self) { id in Text(names[id] ?? "").tag(id) } }.frame(width:240)
                 Button("添加") {
-                    if (6...9).contains(selected) { rows.removeAll { (6...9).contains($0.integer("id")) } }
-                    if !rows.contains(where:{ $0.integer("id")==selected }) { rows.append(["id":selected,"assistEvent":codes[selected] ?? "","auxiliary_functions":names[selected] ?? "","mDose":Step.defaultAuxiliaryDose(selected,range:range)]) }
+                    Step.addAuxiliary(selected,to:&rows,range:range)
                 }
             }
             Divider()

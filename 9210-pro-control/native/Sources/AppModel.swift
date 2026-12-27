@@ -622,7 +622,8 @@ struct ConsoleEntry: Identifiable {
     }
     // Serialize behind queued saves. Publish the new model only after the atomic
     // disk write succeeds, so a failed CLI request leaves the editor intact.
-    func commitProgramImport(_ next:Workspace,selecting id:String,backup:Bool) throws -> URL? {
+    func commitProgramImport(_ next:Workspace,selecting id:String,backup:Bool,undoable:Bool=false,preserveEditor:Bool=false) throws -> URL? {
+        let prior = undoable && backup && selection==id ? program : nil
         let backupURL=backup ? dataDirectory.appendingPathComponent("workspace-backup-\(UUID().uuidString).json") : nil
         if let backupURL { try writer.writeAndWait(workspace.saved(selecting:selection),to:backupURL) }
         try writer.writeAndWait(next.saved(selecting:id),to:dataDirectory.appendingPathComponent("workspace.json"))
@@ -630,9 +631,16 @@ struct ConsoleEntry: Identifiable {
         saveTask=nil
         saveRevision+=1
         workspace=next
+        if preserveEditor {
+            saveStatus="已保存 · 自动保存开启"
+            return backupURL
+        }
         selection=id
         selectStep(program?.steps.first?.id)
-        undoHistory=[]
+        if let prior {
+            undoHistory.append(prior)
+            if undoHistory.count>100 { undoHistory.removeFirst() }
+        } else { undoHistory=[] }
         redoHistory=[]
         invalidateCompilation()
         saveStatus="已保存 · 自动保存开启"

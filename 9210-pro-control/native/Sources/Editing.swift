@@ -29,6 +29,14 @@ extension Step {
         }
         return added
     }
+    static let auxiliaryNames=[1:"悬停",2:"前吸空气",3:"后吸空气",4:"吹样",5:"完成后抬升",6:"靠左壁",7:"靠右壁",8:"贴左壁",9:"贴右壁"]
+    private static let codes=[1:"Hover",2:"Front_Suction_Volume",3:"Rear_Suction_Volume",4:"Blow_Sample",5:"Gradient",6:"AgainstXLeft",7:"AgainstXRight",8:"AdherentXLeft",9:"AdherentXRight"]
+    static func addAuxiliary(_ id:Int,to rows:inout [JSONObject],range:Int) {
+        guard let name=auxiliaryNames[id],let code=codes[id],!rows.contains(where:{ $0.integer("id")==id }) else { return }
+        if (6...9).contains(id) { rows.removeAll { (6...9).contains($0.integer("id")) } }
+        rows.append(["id":id,"assistEvent":code,"auxiliary_functions":name,"mDose":defaultAuxiliaryDose(id,range:range)])
+    }
+
     static func defaultAuxiliaryDose(_ id:Int,range:Int)->String {
         id==4 && range==1000 ? "50" : "1"
     }

@@ -12,7 +12,7 @@ struct ProgramRequest: Codable {
 }
 
 extension AppModel {
-    func receivePrograms(_ request:ProgramRequest) throws -> JSONObject {
+    func receivePrograms(_ request:ProgramRequest,undoable:Bool=false) throws -> JSONObject {
         guard !manualControlsLocked,!isResetting,!programLibraryLocked else {
             throw ControlError.invalid("工作站正在操作或暂停中，请在结束后重试")
         }
@@ -63,7 +63,7 @@ extension AppModel {
                               "programs":summary,"addedTables":result.addedTableNames]
         if request.operation != .check {
             guard request.deadline > Date() else { throw ControlError.invalid("请求已过期，未保存") }
-            if let backup=try commitProgramImport(next,selecting:changedIDs[0],backup:request.operation == .updateSteps) {
+            if let backup=try commitProgramImport(next,selecting:changedIDs[0],backup:request.operation == .updateSteps,undoable:undoable) {
                 reply["backup"]=backup.lastPathComponent
             }
             notice=request.operation == .updateSteps ? "已更新程序步骤" : "已导入 \(summary.count) 个程序"

@@ -107,6 +107,19 @@ enum NumericRule {
 }
 
 enum NumericRules {
+    static func auxiliary(_ id:Int)->NumericRule { .decimal(min:0,max:id==1 ? 65.535 : nil) }
+    static func editor(_ key:String,range:Int)->NumericRule {
+        switch key {
+        case "dose":return .decimal(min:Double.leastNonzeroMagnitude,max:Double(range))
+        case "dose_after_mix":return .decimal(min:0,max:Double(range))
+        case "p_speed":return .integer(min:range==1000 ? 7 : 1,max:255)
+        case "speed","mix_imb_speed","mix_trap_speed":return .integer(min:1,max:10)
+        case "oscillation_switch":return .integer(min:0,max:1)
+        case "loop_count":return .integer(min:1,max:1000)
+        default:return step(key:key)
+        }
+    }
+
     static func step(key:String)->NumericRule {
         switch key {
         case "mix_times":return .integer(min:1,max:255)
