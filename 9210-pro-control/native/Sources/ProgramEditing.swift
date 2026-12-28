@@ -48,7 +48,12 @@ enum SpeedTable {
 struct ProgramFolder:Identifiable,Equatable {
     let id:String
     var name:String
-    var saved:JSONObject { ["id":id,"name":name] }
+    var parentID:String?
+    var saved:JSONObject {
+        var result:JSONObject=["id":id,"name":name]
+        if let parentID { result["parentID"]=parentID }
+        return result
+    }
     static func cleanName(_ value:String)->String {
         value.split(whereSeparator: { $0.isWhitespace }).joined(separator:" ")
     }
@@ -78,7 +83,17 @@ extension Workspace {
         var folderIDs=Set<String>()
         for entry in raw.array("programFolders") {
             let id=entry.text("id"),name=ProgramFolder.cleanName(entry.text("name"))
-            if !id.isEmpty,!name.isEmpty,folderIDs.insert(id).inserted { workspace.programFolders.append(ProgramFolder(id:id,name:name)) }
+            if !id.isEmpty,!name.isEmpty,folderIDs.insert(id).inserted {
+                workspace.programFolders.append(ProgramFolder(id:id,name:name,parentID:entry["parentID"] as? String))
+            }
+        }
+        // Resolve against the original root IDs, independently of the order in the file.
+        // Invalid links must never hide a folder or its assigned programs.
+        let roots=Set(workspace.programFolders.filter { $0.parentID==nil }.map(\.id))
+        for i in workspace.programFolders.indices {
+            if let parent=workspace.programFolders[i].parentID,!roots.contains(parent) {
+                workspace.programFolders[i].parentID=nil
+            }
         }
         let programIDs=Set(workspace.programs.map(\.id))
         if let assignments=raw["programFolderAssignments"] as? [String:String] {
@@ -114,9 +129,41 @@ extension Workspace {
         }
         return name
     }
-    @discardableResult mutating func createProgramFolder(_ value:String) throws -> String {
+    struct FolderChoice:Identifiable {
+        let id:String,title:String
+    }
+    var programFolderChoices:[FolderChoice] {
+        let groups=Dictionary(grouping:programFolders,by:\.parentID)
+        return (groups[nil] ?? []).flatMap { root in
+            [FolderChoice(id:root.id,title:root.name)] + (groups[root.id] ?? []).map {
+                FolderChoice(id:$0.id,title:root.name+" / "+$0.name)
+            }
+        }
+    }
+    var groupableFolders:[ProgramFolder] {
+        let parents=Set(programFolders.compactMap(\.parentID))
+        return programFolders.filter { $0.parentID==nil && !parents.contains($0.id) }
+    }
+    func programIDs(inFolder id:String)->Set<String> {
+        let folders=Set(programFolders.filter { $0.id==id || $0.parentID==id }.map(\.id))
+        return Set(programFolderAssignments.compactMap { folders.contains($0.value) ? $0.key:nil })
+    }
+    @discardableResult mutating func createProgramFolder(_ value:String,parentID:String?=nil,including children:Set<String>=[]) throws -> String {
         let name=try checkedFolderName(value),id=UUID().uuidString
-        programFolders.append(ProgramFolder(id:id,name:name));return id
+        if let parentID {
+            guard children.isEmpty,programFolders.contains(where:{ $0.id==parentID && $0.parentID==nil }) else {
+                throw ControlError.invalid("只能在顶层文件夹下新建子文件夹")
+            }
+        }
+        if !children.isEmpty {
+            guard children.isSubset(of:Set(groupableFolders.map(\.id))) else {
+                throw ControlError.invalid("请选择尚未分组的顶层文件夹")
+            }
+            for i in programFolders.indices where children.contains(programFolders[i].id) {
+                programFolders[i].parentID=id
+            }
+        }
+        programFolders.append(ProgramFolder(id:id,name:name,parentID:parentID));return id
     }
     mutating func renameProgramFolder(_ id:String,to value:String) throws {
         guard let index=programFolders.firstIndex(where:{ $0.id==id }) else { throw ControlError.invalid("找不到文件夹") }
@@ -163,19 +210,40 @@ extension Workspace {
         programs=remaining
         return true
     }
+    private func canPlaceFolder(_ id:String,under parent:String?)->Bool {
+        guard let parent else { return true }
+        return id != parent && !programFolders.contains { $0.parentID==id }
+            && programFolders.contains { $0.id==parent && $0.parentID==nil }
+    }
+    @discardableResult mutating func moveProgramFolder(_ id:String,toParent parent:String?)->Bool {
+        guard let source=programFolders.firstIndex(where:{ $0.id==id }),
+              programFolders[source].parentID != parent,canPlaceFolder(id,under:parent) else { return false }
+        var folder=programFolders.remove(at:source)
+        folder.parentID=parent
+        programFolders.append(folder)
+        return true
+    }
     @discardableResult mutating func reorderProgramFolder(_ id:String,relativeTo anchor:String,after:Bool) -> Bool {
         guard id != anchor,let source=programFolders.firstIndex(where:{ $0.id==id }),
               let target=programFolders.firstIndex(where:{ $0.id==anchor }) else { return false }
+        let parent=programFolders[target].parentID
+        guard canPlaceFolder(id,under:parent) else { return false }
+        // The storage array may interleave siblings belonging to different parents.
+        if programFolders[source].parentID==parent {
+            let siblings=programFolders.filter { $0.parentID==parent }.map(\.id)
+            if let a=siblings.firstIndex(of:id),let b=siblings.firstIndex(of:anchor),a==b+(after ? 1 : -1) { return false }
+        }
         let insertion=target+(after ? 1 : 0)-(source<target ? 1 : 0)
-        guard insertion != source else { return false }
-        let folder=programFolders.remove(at:source)
+        var folder=programFolders.remove(at:source)
+        folder.parentID=parent
         programFolders.insert(folder,at:insertion)
         return true
     }
     @discardableResult mutating func removeProgramFolder(_ id:String) -> Bool {
         guard let index=programFolders.firstIndex(where:{ $0.id==id }) else { return false }
-        programFolders.remove(at:index)
-        programFolderAssignments=programFolderAssignments.filter { $0.value != id }
+        let parent=programFolders.remove(at:index).parentID
+        for i in programFolders.indices where programFolders[i].parentID==id { programFolders[i].parentID=nil }
+        for (program,folder) in programFolderAssignments where folder==id { programFolderAssignments[program]=parent }
         return true
     }
     mutating func removeProgram(_ id:String,archive:Bool=true) -> Program? {

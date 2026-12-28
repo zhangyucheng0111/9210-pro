@@ -15,7 +15,7 @@ struct NewProgramSheet: View {
             if !model.workspace.programFolders.isEmpty {
                 Picker("文件夹",selection:$folderID) {
                     Text("根目录").tag(nil as String?)
-                    ForEach(model.workspace.programFolders) { folder in Text(folder.name).tag(Optional(folder.id)) }
+                    ForEach(model.workspace.programFolderChoices) { folder in Text(folder.title).tag(Optional(folder.id)) }
                 }
             }
             Text(range.map { "\($0) µL 移液头 · 随板位组合" } ?? "请先在位置／底板中为此组合指定移液头量程。")

@@ -17,9 +17,9 @@ extension Workspace {
             if table["_macHeadRange"]==nil { table["_macHeadRange"]=(try? resolvedTableHeadRange(program.worktableID)) ?? 0 }
             worktables.append(table)
         }
-        let assignments=programFolderAssignments.filter { ids.contains($0.key) }
-        let foldersInUse=Set(assignments.values)
-        let folders=programFolders.filter { foldersInUse.contains($0.id) }
+        let selectedIDs=Set(selected.map(\.id))
+        let assignments=programFolderAssignments.filter { selectedIDs.contains($0.key) }
+        let folders=try Self.archiveFolders(programFolders,referenced:Set(assignments.values))
         return try jsonData([
             "format":Self.programArchiveFormat,
             "programs":selected.map(\.saved),
@@ -78,22 +78,10 @@ extension Workspace {
             if let name=match.addedName { addedTableNames.append(name) }
         }
 
-        var folderIDs:[String:String]=[:]
-        var sourceFolderIDs=Set<String>()
-        let referencedFolders=Set(assignments.values)
-        for folder in folders {
-            let id=folder.text("id"),name=ProgramFolder.cleanName(folder.text("name"))
-            guard !id.isEmpty,sourceFolderIDs.insert(id).inserted,!name.isEmpty,name.count<=80 else {
-                throw ControlError.invalid("导出文件内有无效或重复的文件夹")
-            }
-            guard referencedFolders.contains(id) else { continue }
-            if let existing=result.programFolders.first(where:{ $0.name.localizedCaseInsensitiveCompare(name) == .orderedSame }) {
-                folderIDs[id]=existing.id
-            } else { folderIDs[id]=try result.createProgramFolder(name) }
-        }
-        guard assignments.allSatisfy({ sourceIDs.contains($0.key) && folderIDs[$0.value] != nil }) else {
+        guard assignments.keys.allSatisfy(sourceIDs.contains) else {
             throw ControlError.invalid("导出文件内有无效的程序文件夹引用")
         }
+        let folderIDs=try result.importProgramFolders(folders,referenced:Set(assignments.values))
 
         var importedIDs:[String]=[]
         var names=Set(result.programs.map { $0.name.lowercased() })
@@ -119,6 +107,64 @@ extension Workspace {
         }
         self=result
         return ProgramImport(ids:importedIDs,addedTableNames:addedTableNames)
+    }
+
+    /// A parent must itself be a root. This also excludes cycles and third levels,
+    /// regardless of the order of rows in the archive.
+    private static func archiveFolders(_ folders:[ProgramFolder],referenced:Set<String>) throws -> [ProgramFolder] {
+        let roots=Set(folders.filter { $0.parentID==nil }.map(\.id))
+        let names=folders.map(\.name).sorted { $0.localizedCaseInsensitiveCompare($1) == .orderedAscending }
+        guard !zip(names,names.dropFirst()).contains(where:{ $0.localizedCaseInsensitiveCompare($1) == .orderedSame }) else {
+            throw ControlError.invalid("程序文件夹名称重复")
+        }
+        var ids=Set<String>(),required=referenced
+        for folder in folders {
+            guard !folder.id.trimmingCharacters(in:.whitespacesAndNewlines).isEmpty,ids.insert(folder.id).inserted,
+                  !folder.name.isEmpty,folder.name.count<=80 else {
+                throw ControlError.invalid("程序文件夹的名称或编号无效或重复")
+            }
+            if let parent=folder.parentID {
+                guard roots.contains(parent) else { throw ControlError.invalid("母文件夹不存在或层级无效，仅支持两层文件夹") }
+                if referenced.contains(folder.id) { required.insert(parent) }
+            }
+        }
+        guard required.isSubset(of:ids) else { throw ControlError.invalid("程序引用的文件夹不存在") }
+        return folders.filter { required.contains($0.id) }
+    }
+
+    private mutating func importProgramFolders(_ rows:[JSONObject],referenced:Set<String>) throws -> [String:String] {
+        let source=try rows.map { row -> ProgramFolder in
+            guard let id=row["id"] as? String,let name=row["name"] as? String,
+                  row["parentID"]==nil || row["parentID"] is String else {
+                throw ControlError.invalid("导出文件内有无效的程序文件夹")
+            }
+            return ProgramFolder(id:id,name:ProgramFolder.cleanName(name),parentID:row["parentID"] as? String)
+        }
+        let folders=try Self.archiveFolders(source,referenced:referenced)
+        var mapped=[String:String]()
+        // Reserve incoming names too: a generated copy must never absorb another
+        // folder named e.g. “样品 · 导入” later in the same archive.
+        var reserved=(programFolders+folders).map(\.name)
+        for folder in folders.filter({ $0.parentID==nil }) + folders.filter({ $0.parentID != nil }) {
+            let parentID=folder.parentID.flatMap { mapped[$0] }
+            guard folder.parentID==nil || parentID != nil else { throw ControlError.invalid("无法导入母文件夹") }
+            var name=folder.name
+            if let existing=programFolders.first(where:{ $0.name.localizedCaseInsensitiveCompare(name) == .orderedSame }) {
+                if existing.parentID==parentID {
+                    mapped[folder.id]=existing.id
+                    continue
+                }
+                var suffix=1
+                repeat {
+                    let tail=Self.importSuffix(suffix)
+                    name=ProgramFolder.cleanName(String(folder.name.prefix(80-tail.count))+tail)
+                    suffix+=1
+                } while reserved.contains(where:{ $0.localizedCaseInsensitiveCompare(name) == .orderedSame })
+                reserved.append(name)
+            }
+            mapped[folder.id]=try createProgramFolder(name,parentID:parentID)
+        }
+        return mapped
     }
 
     private mutating func importProgramTable(_ table:JSONObject) throws -> (id:Int,addedName:String?) {
@@ -148,9 +194,13 @@ extension Workspace {
         if used.insert(name.lowercased()).inserted { return name }
         var suffix=1
         while true {
-            let candidate=name+(suffix==1 ? " · 导入" : " · 导入 \(suffix)")
+            let candidate=name+importSuffix(suffix)
             if used.insert(candidate.lowercased()).inserted { return candidate }
             suffix+=1
         }
+    }
+
+    private static func importSuffix(_ number:Int)->String {
+        number==1 ? " · 导入" : " · 导入 \(number)"
     }
 }

@@ -468,9 +468,9 @@ struct ConsoleEntry: Identifiable {
         do { try p.changePositions(ids:chosenStepIDs,workspace:workspace,row:row,column:column,relative:relative);mutate { $0=p };notice="已更新所选步骤孔位";return true }
         catch { self.error=error.localizedDescription;return false }
     }
-    func createProgramFolder(_ name:String) -> String? {
+    func createProgramFolder(_ name:String,parentID:String?=nil,including children:Set<String>=[]) -> String? {
         guard !programLibraryLocked else { return nil }
-        do { let id=try workspace.createProgramFolder(name);scheduleSave();return id }
+        do { let id=try workspace.createProgramFolder(name,parentID:parentID,including:children);scheduleSave();return id }
         catch { self.error=error.localizedDescription;return nil }
     }
     @discardableResult func renameProgramFolder(_ id:String,to name:String) -> Bool {
@@ -478,13 +478,17 @@ struct ConsoleEntry: Identifiable {
         do { try workspace.renameProgramFolder(id,to:name);scheduleSave();return true }
         catch { self.error=error.localizedDescription;return false }
     }
+    @discardableResult func moveProgramFolder(_ id:String,toParent parent:String?)->Bool {
+        guard !programLibraryLocked,workspace.moveProgramFolder(id,toParent:parent) else { return false }
+        scheduleSave();return true
+    }
     @discardableResult func reorderProgramFolder(_ id:String,relativeTo anchor:String,after:Bool) -> Bool {
         guard !programLibraryLocked,workspace.reorderProgramFolder(id,relativeTo:anchor,after:after) else { return false }
         scheduleSave();return true
     }
     func removeProgramFolder(_ id:String) {
         guard !programLibraryLocked,workspace.removeProgramFolder(id) else { return }
-        notice="已移除文件夹，程序保留在根目录";scheduleSave()
+        notice="已移除文件夹，原有内容已移至上一级";scheduleSave()
     }
     @discardableResult func moveProgram(_ id:String,toFolder folderID:String?) -> Bool {
         guard !programLibraryLocked,workspace.moveProgram(id,toFolder:folderID) else { return false }

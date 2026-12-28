@@ -7,8 +7,13 @@ struct ProgramLibraryTable:NSViewRepresentable {
         enum Kind:Equatable { case folder(expanded:Bool),program(range:Int,indented:Bool),emptyRoot }
         let id:String,name:String,kind:Kind
         var showSeparator:Bool=false
+        var depth:Int=0
         var programID:String? { if case .program=kind { return id };return nil }
         var folderID:String? { if case .folder=kind { return id };return nil }
+        var level:Int {
+            if case .program(_,true)=kind { return max(1,depth) }
+            return depth
+        }
     }
     struct Action {
         let title:String
@@ -183,9 +188,10 @@ struct ProgramLibraryTable:NSViewRepresentable {
             let ids=indexes.compactMap { rows.indices.contains($0) ? rows[$0].programID : nil }
             guard !ids.isEmpty else { return nil }
             let moving=Set(ids)
-            return LibraryDrag(target:{ [weak self,weak table] index,after in
+            return LibraryDrag(target:{ [weak self,weak table] index,fraction in
                 guard let self=self,let table=table,self.canDrag(in:workspace) else { return nil }
                 let destination:ProgramLibraryDestination,marker:Int,into:Bool
+                var depth=0
                 if self.rows.indices.contains(index) {
                     let row=self.rows[index]
                     switch row.kind {
@@ -193,10 +199,12 @@ struct ProgramLibraryTable:NSViewRepresentable {
                     case .emptyRoot:destination = .end(nil);marker=index;into=true
                     case .program:
                         guard !moving.contains(row.id) else { return nil }
+                        let after=fraction>=0.5
+                        depth=row.level
                         destination = after ? .after(row.id) : .before(row.id);marker=index+(after ? 1 : 0);into=false
                     }
                 } else { destination = .end(nil);marker=table.numberOfRows;into=false }
-                return .init(index:marker,into:into,perform:{ [weak self] in
+                return .init(index:marker,into:into,depth:depth,perform:{ [weak self] in
                     guard let self=self,self.canDrag(in:workspace) else { return }
                     self.owner.model.arrangePrograms(ids,at:destination)
                     if case .end(let folder?)=destination { self.owner.expandFolder(folder) }
@@ -207,25 +215,61 @@ struct ProgramLibraryTable:NSViewRepresentable {
             canSelect && !owner.model.programLibraryLocked && !owner.searching && workspace==owner.model.workspaceIdentity
         }
         private func folderDrag(_ source:String,workspace:UUID)->LibraryDrag {
-            // Compute section boundaries once so long lists stay cheap to drag.
-            var sections:[(id:String,start:Int,end:Int)]=[]
-            var open:(id:String,start:Int)?
+            // Include collapsed children when deciding whether a folder can be nested.
+            var parents:[String:String]=[:]
+            for folder in owner.model.workspace.programFolders { parents[folder.id]=folder.parentID }
+            let hasChildren=parents.values.contains(source)
+            // A folder's lower edge belongs after its entire visible subtree. Map
+            // each program to its closest header once, outside the mouse-move loop.
+            var headers:[Int?]=[],open:[Int]=[],ends:[Int:Int]=[:]
+            var lastRoot:String?
             for (index,row) in rows.enumerated() {
-                if case .program(_,true)=row.kind { continue }
-                if let group=open { sections.append((group.id,group.start,index));open=nil }
-                if case .folder=row.kind { open=(row.id,index) }
+                while let start=open.last,rows[start].level>=row.level {
+                    ends[start]=index;open.removeLast()
+                }
+                if let folder=row.folderID {
+                    open.append(index)
+                    if row.level==0 { lastRoot=folder }
+                }
+                headers.append(open.last)
             }
-            if let group=open { sections.append((group.id,group.start,rows.count)) }
+            let rootStart=headers.firstIndex(of:nil) ?? rows.count
             let revision=rowsRevision
-            return LibraryDrag(target:{ [weak self] row,belowMidpoint in
+            return LibraryDrag(target:{ [weak self] row,fraction in
                 guard let self=self,self.canDrag(in:workspace),self.rowsRevision==revision else { return nil }
-                // When hovering a child, put the insertion line after the whole folder.
-                let rowIndex=self.rows.indices.contains(row) ? row : self.rows.count
-                guard let group=sections.last(where:{ $0.start<=rowIndex }),group.id != source else { return nil }
-                let after = rowIndex==group.start ? belowMidpoint : true
-                return .init(index:after ? group.end : group.start,into:false,perform:{ [weak self] in
+                let parent:String?,reorder:(anchor:String,after:Bool)?,marker:Int,into:Bool
+                if headers.indices.contains(row),let start=headers[row] {
+                    let anchor=self.rows[start].id
+                    guard anchor != source else { return nil }
+                    if row==start && (0.25...0.75).contains(fraction) {
+                        // Only the middle of a root folder accepts a leaf folder.
+                        guard !hasChildren,parents[anchor]==nil,parents[source] != anchor else { return nil }
+                        parent=anchor;reorder=nil;marker=start;into=true
+                    } else {
+                        parent=parents[anchor]
+                        guard parent==nil || (!hasChildren && parent != source) else { return nil }
+                        let after=row != start || fraction>0.75
+                        reorder=(anchor,after);marker=after ? (ends[start] ?? self.rows.count) : start;into=false
+                    }
+                } else {
+                    // Root programs, the empty-root placeholder and blank space
+                    // all point to the end of the top-level folder list.
+                    parent=nil;marker=rootStart;into=false
+                    if parents[source] != nil { reorder=nil }
+                    else {
+                        guard let lastRoot=lastRoot,lastRoot != source else { return nil }
+                        reorder=(lastRoot,true)
+                    }
+                }
+                return .init(index:marker,into:into,depth:parent==nil ? 0 : 1,perform:{ [weak self] in
                     guard let self=self,self.canDrag(in:workspace),self.rowsRevision==revision else { return }
-                    self.owner.model.reorderProgramFolder(source,relativeTo:group.id,after:after)
+                    let moved:Bool
+                    if let reorder=reorder {
+                        moved=self.owner.model.reorderProgramFolder(source,relativeTo:reorder.anchor,after:reorder.after)
+                    } else {
+                        moved=self.owner.model.moveProgramFolder(source,toParent:parent)
+                    }
+                    if moved,let parent=parent { self.owner.expandFolder(parent) }
                 })
             },toggleFolder:{ [weak self] in
                 guard let self=self,self.canSelect,!self.owner.searching,self.owner.model.workspaceIdentity==workspace else { return }
@@ -237,10 +281,11 @@ struct ProgramLibraryTable:NSViewRepresentable {
 
 private struct LibraryDropTarget {
     let index:Int,into:Bool
+    let depth:Int
     let perform:()->Void
 }
 private struct LibraryDrag {
-    let target:(Int,Bool)->LibraryDropTarget?
+    let target:(Int,CGFloat)->LibraryDropTarget?
     var toggleFolder:(()->Void)?=nil
 }
 
@@ -293,12 +338,15 @@ private struct LibraryDrag {
         let point=convert(event.locationInWindow,from:nil),index=row(at:point)
         // Gaps above the first row are not the root drop area.
         if index<0 && point.y<rect(ofRow:0).minY { return nil }
-        return drag.target(index,index>=0 && point.y>=rect(ofRow:index).midY)
+        guard index>=0 else { return drag.target(index,1) }
+        let rect=rect(ofRow:index)
+        return drag.target(index,(point.y-rect.minY)/max(1,rect.height))
     }
     private func showMarker(_ drop:LibraryDropTarget?) {
         guard let drop=drop,numberOfRows>0 else { marker.removeFromSuperview();return }
         let lineY=drop.index<numberOfRows ? rect(ofRow:drop.index).minY : rect(ofRow:numberOfRows-1).maxY
-        let x=visibleRect.minX+10,width=max(1,visibleRect.width-20)
+        let inset=drop.into ? 0 : CGFloat(drop.depth)*ProgramLibraryCell.indent
+        let x=visibleRect.minX+10+inset,width=max(1,visibleRect.width-20-inset)
         let rect=drop.into ? NSRect(x:x,y:lineY+2,width:width,height:rect(ofRow:drop.index).height-4) : NSRect(x:x,y:lineY-1,width:width,height:2)
         if marker.superview != nil,marker.into==drop.into,marker.frame==rect { return }
         marker.into=drop.into;marker.frame=rect;marker.needsDisplay=true
@@ -320,10 +368,12 @@ private struct LibraryDrag {
 }
 
 @MainActor private final class ProgramLibraryCell:StudioTableCell {
+    static let indent:CGFloat=22
     private let name=NSTextField(labelWithString:"")
     private let range=NSTextField(labelWithString:"")
     private let disclosure=NSButton(image:NSImage(),target:nil,action:nil)
     private let folder=NSImageView()
+    private var disclosureLeading:NSLayoutConstraint!
     private var iconLeading:NSLayoutConstraint!
     private var onToggle:(()->Void)?
     private let separator=NSBox()
@@ -342,6 +392,7 @@ private struct LibraryDrag {
         separator.boxType = .separator;separator.setAccessibilityElement(false)
         for view in [separator,name,range,disclosure,folder] { view.translatesAutoresizingMaskIntoConstraints=false;addSubview(view) }
         leading=name.leadingAnchor.constraint(equalTo:leadingAnchor,constant:6)
+        disclosureLeading=disclosure.leadingAnchor.constraint(equalTo:leadingAnchor,constant:13)
         iconLeading=folder.leadingAnchor.constraint(equalTo:leadingAnchor,constant:21)
         programTrailing=name.trailingAnchor.constraint(lessThanOrEqualTo:range.leadingAnchor,constant:-7)
         folderTrailing=name.trailingAnchor.constraint(lessThanOrEqualTo:trailingAnchor,constant:-18)
@@ -349,7 +400,7 @@ private struct LibraryDrag {
             separator.leadingAnchor.constraint(equalTo:leadingAnchor,constant:18),separator.trailingAnchor.constraint(equalTo:trailingAnchor,constant:-18),separator.topAnchor.constraint(equalTo:topAnchor),separator.heightAnchor.constraint(equalToConstant:1),
             leading,programTrailing,name.centerYAnchor.constraint(equalTo:centerYAnchor),
             range.trailingAnchor.constraint(equalTo:trailingAnchor,constant:-19),range.centerYAnchor.constraint(equalTo:centerYAnchor),
-            disclosure.leadingAnchor.constraint(equalTo:leadingAnchor,constant:13),disclosure.widthAnchor.constraint(equalToConstant:16),disclosure.heightAnchor.constraint(equalToConstant:26),disclosure.centerYAnchor.constraint(equalTo:centerYAnchor),
+            disclosureLeading,disclosure.widthAnchor.constraint(equalToConstant:16),disclosure.heightAnchor.constraint(equalToConstant:26),disclosure.centerYAnchor.constraint(equalTo:centerYAnchor),
             iconLeading,folder.widthAnchor.constraint(equalToConstant:15),folder.heightAnchor.constraint(equalToConstant:16),folder.centerYAnchor.constraint(equalTo:centerYAnchor)
         ])
         textField=name
@@ -365,10 +416,12 @@ private struct LibraryDrag {
     func configure(_ row:ProgramLibraryTable.Row,onToggle:@escaping ()->Void) {
         name.stringValue=row.name;toolTip=row.name;separator.isHidden = !row.showSeparator
         name.font = .systemFont(ofSize:13,weight:.regular)
+        let indent=CGFloat(row.level)*Self.indent
+        disclosureLeading.constant=13+indent
         switch row.kind {
-        case .program(let volume,let indented):
+        case .program(let volume,_):
             folderTrailing.isActive=false;programTrailing.isActive=true
-            iconLeading.constant=indented ? 39 : 17
+            iconLeading.constant=17+indent
             folder.image=NSImage(systemSymbolName:"doc",accessibilityDescription:nil)
             leading.constant=iconLeading.constant+21;range.stringValue="\(volume) µL"
             range.isHidden=false;folder.isHidden=false;disclosure.isHidden=true;self.onToggle=nil
@@ -376,11 +429,11 @@ private struct LibraryDrag {
             programTrailing.isActive=false;folderTrailing.isActive=true;leading.constant=18
             range.isHidden=true;folder.isHidden=true;disclosure.isHidden=true;self.onToggle=nil
         case .folder(let expanded):
-            iconLeading.constant=32
+            iconLeading.constant=32+indent
             folder.image=NSImage(systemSymbolName:"folder.fill",accessibilityDescription:nil)
             name.font = .systemFont(ofSize:13,weight:.semibold)
             programTrailing.isActive=false;folderTrailing.isActive=true
-            leading.constant=54
+            leading.constant=54+indent
             range.isHidden=true;folder.isHidden=false;disclosure.isHidden=false;self.onToggle=onToggle
             disclosure.image=NSImage(systemSymbolName:expanded ? "chevron.down" : "chevron.right",accessibilityDescription:nil)?.withSymbolConfiguration(.init(pointSize:9,weight:.semibold))
             disclosure.setAccessibilityLabel("\(expanded ? "折叠" : "展开")文件夹 \(row.name)")

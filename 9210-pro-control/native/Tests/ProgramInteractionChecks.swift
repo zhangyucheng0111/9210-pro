@@ -272,11 +272,19 @@ import Foundation
         try check(model.workspace.programFolderAssignments==assignments && model.workspace.programs.map(\.id)==programOrder && model.selection==pB.id,"folder reorder preserves membership, program order and selection")
         model.start()
         try check(!model.arrangePrograms([pA.id],at:.end(nil)) && !model.reorderProgramFolder(folder,relativeTo:dragFolder,after:false),"whole-program execution locks program and folder drag edits")
+        try check(!model.moveProgramFolder(folder,toParent:dragFolder) && model.createProgramFolder("Locked",including:[folder])==nil,"execution locks parent and child edits")
         model.stop();try await idle()
         try model.flush()
         let reopened=AppModel()
         try check(order(in:nil,workspace:reopened.workspace)==[pLoop.id,pSegment.id] && order(in:dragFolder,workspace:reopened.workspace)==[pA.id],"root order, folder order and moved membership survive reopening")
         try check(reopened.workspace.programFolders.map(\.id)==folderOrder && reopened.workspace.programFolderAssignments[pB.id]==folder && reopened.workspace.programFolders.first(where:{ $0.id==folder })?.name=="Group 20","folder order, names and memberships survive workspace reload")
+        let projects=model.createProgramFolder("Projects",including:[dragFolder,folder])!
+        try check(model.workspace.programFolderAssignments==assignments && model.workspace.programIDs(inFolder:projects)==[pA.id,pB.id],"batch grouping keeps assignments and collects all programs")
+        try model.flush()
+        let grouped=AppModel()
+        try check(grouped.workspace.programFolders==model.workspace.programFolders && grouped.selection==pB.id,"group and selection survive reopening")
+        model.removeProgramFolder(projects)
+        try check(model.workspace.programFolders==reopened.workspace.programFolders && model.workspace.programFolderAssignments==assignments,"ungrouping retains both programs and their original folders")
         // Local requests validate against a copy, serialize through the same
         // autosave writer and never dispatch to the instrument.
         var source=program("CLI fixture",[action(3,"5")])
