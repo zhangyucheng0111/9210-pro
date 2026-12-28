@@ -38,8 +38,8 @@ struct PositionSettingsSelection:Equatable {
 }
 
 extension Workspace {
-    /// Last position-page selection is independent of the selected program.
-    /// Keep each combination's last plate when switching between combinations.
+    /// Prefer the requested combination, keeping its own last plate. With no
+    /// valid program on entry, the caller passes nil to restore the last selection.
     func positionSettingsSelection(tableID requested:Int?=nil)->PositionSettingsSelection {
         let remembered=tables["_macPositionSelection"] as? JSONObject ?? [:]
         let available=(tables["WorkTable"] as? [JSONObject] ?? []).filter { $0.integer("Model")==1 }

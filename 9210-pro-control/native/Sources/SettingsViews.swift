@@ -281,7 +281,7 @@ struct PositionSettingsView:View {
         LiveTwoColumns(leftWidth:$sidebarWidth,minimum:480,rightMinimum:430,label:"调整板位列表与参数栏宽度",left:plateList,right:plateDetails)
         .onAppear {
             isVisible=true
-            restoreRememberedSelection()
+            matchTableOnEntry()
             readCurrentPositionIfIdle()
         }.onDisappear { isVisible=false;showPlungerSettings=false }
         .onChange(of:draftKey) { showPlungerSettings=false }
@@ -291,7 +291,7 @@ struct PositionSettingsView:View {
             // Imported workspaces may reuse table IDs and plate numbers.
             // Their coordinates must never inherit a previous workspace's draft.
             calibrationDrafts.removeAll();materialID=0;showPlateJSON=false;editingTableName=false;showPlungerSettings=false
-            restoreRememberedSelection()
+            if isVisible { matchTableOnEntry() }
             readCurrentPositionIfIdle()
         }
         .alert("删除「\(pendingDeletion?.name ?? "")」？",isPresented:Binding(get:{ pendingDeletion != nil },set:{ if !$0 { pendingDeletion=nil } }),presenting:pendingDeletion) { request in
@@ -491,12 +491,11 @@ struct PositionSettingsView:View {
         let selection=PositionSettingsSelection(tableID:tableID,plateNumber:plateNumber)
         model.rememberPositionSelection(selection)
     }
-    func restoreRememberedSelection() {
-        let remembered=model.workspace.positionSettingsSelection()
-        tableID=remembered.tableID;plateNumber=remembered.plateNumber
-        // Record a valid first display too, before a later manual-page change
-        // can alter the legacy fallback. Already remembered selections are a no-op.
-        rememberSelection()
+    func matchTableOnEntry() {
+        // Resolve the display only, even when controls are locked. An automatic
+        // visit must not write settings or replace the operator's fallback.
+        let selection=model.positionSelectionOnEntry
+        tableID=selection.tableID;plateNumber=selection.plateNumber;materialID=0
     }
     func selectTable(_ id:Int,plateNumber requested:Int?=nil) {
         let remembered=model.workspace.positionSettingsSelection(tableID:id)

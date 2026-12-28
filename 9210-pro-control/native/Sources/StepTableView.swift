@@ -11,7 +11,7 @@ struct StepTableView:NSViewRepresentable {
         let table=StepDragTableView()
         table.style = .inset
         table.rowHeight=42
-        table.intercellSpacing=NSSize(width:8,height:0)
+        table.intercellSpacing=NSSize(width:4,height:0)
         let corner=NSView()
         corner.wantsLayer=true
         table.cornerView=corner
@@ -23,7 +23,9 @@ struct StepTableView:NSViewRepresentable {
         table.columnAutoresizingStyle = .lastColumnOnlyAutoresizingStyle
         table.selectionHighlightStyle = .regular
         table.setAccessibilityLabel("程序步骤")
-        for definition in [("order","序号",40.0,40.0,40.0),("action","动作",104.0,80.0,220.0),("position","位置 / 详情",92.0,70.0,240.0),("dose","体积",76.0,64.0,120.0),("supplement","补充",200.0,44.0,10000.0)] {
+        // Let the last column grow into available space. Starting it at 200pt
+        // put a horizontal scroller over the bottom row at the default narrow width.
+        for definition in [("order","序号",40.0,40.0,40.0),("action","动作",104.0,80.0,220.0),("position","位置 / 详情",92.0,70.0,240.0),("dose","体积",76.0,64.0,120.0),("supplement","补充",44.0,44.0,10000.0)] {
             let column=NSTableColumn(identifier:NSUserInterfaceItemIdentifier(definition.0))
             column.title=definition.1;column.width=definition.2;column.minWidth=definition.3;column.maxWidth=definition.4
             column.resizingMask=definition.0=="order" ? [] : definition.0=="supplement" ? [.userResizingMask,.autoresizingMask] : [.userResizingMask]
@@ -119,17 +121,31 @@ struct StepTableView:NSViewRepresentable {
             }
             if fullReload { table.reloadData() }
             else {
-                if previousActive != active {
-                    for i in rows.indices where isActive(rows[i].id,previousActive) != isActive(rows[i].id,active) { changed.insert(i) }
-                }
                 if !changed.isEmpty { table.reloadData(forRowIndexes:changed,columnIndexes:IndexSet(integersIn:0..<table.numberOfColumns)) }
+                if previousActive != active {
+                    // Only the glyph changes. Preserve the row, its tracking area and all
+                    // five cells under the pointer. Offscreen rows use activeID on creation.
+                    let column=table.column(withIdentifier:NSUserInterfaceItemIdentifier("action"))
+                    if column>=0 {
+                        table.enumerateAvailableRowViews { [self] view,index in
+                            guard rows.indices.contains(index) else { return }
+                            let value=rows[index],playing=isActive(value.id,active)
+                            guard playing != isActive(value.id,previousActive) else { return }
+                            (view.view(atColumn:column) as? StepActionCell)?.setSymbol(playing ? "play.fill" : value.symbol)
+                        }
+                    }
+                }
             }
             if contentChanged || selectionChanged {
                 let ids=model.chosenStepIDs
                 let indices=model.stepIndices
                 let selected=IndexSet(ids.compactMap { indices[$0] })
                 if table.selectedRowIndexes != selected { table.selectRowIndexes(selected,byExtendingSelection:false) }
-                if model.viewingRunningProgram,selectionChanged,let lead=model.selectedStep,let row=indices[lead] { table.scrollRowToVisible(row) }
+                if model.viewingRunningProgram,selectionChanged,let lead=model.selectedStep,let row=indices[lead],
+                   !model.isRunningSingleStep || !table.visibleRect.intersects(table.rect(ofRow:row)) {
+                    // A double-click can land on a partially visible row. Don't snap it under the pointer.
+                    table.scrollRowToVisible(row)
+                }
                 selectedIDs=selection;leadID=model.selectedStep
             }
         }
@@ -392,6 +408,7 @@ struct StepTableView:NSViewRepresentable {
     init(identifier:NSUserInterfaceItemIdentifier) {
         super.init(frame:.zero);self.identifier=identifier
         action.font = .systemFont(ofSize:13,weight:.medium);action.textColor = .labelColor
+        symbol.symbolConfiguration=NSImage.SymbolConfiguration(pointSize:12,weight:.medium)
         action.lineBreakMode = .byTruncatingTail
         action.maximumNumberOfLines=1
         let views:[NSView]=[symbol,action]
@@ -406,10 +423,12 @@ struct StepTableView:NSViewRepresentable {
     override func updateColors() {
         symbol.contentTintColor=backgroundStyle == .emphasized ? .alternateSelectedControlTextColor : secondaryColor
     }
+    func setSymbol(_ nameOfSymbol:String) {
+        symbol.image=NSImage(systemSymbolName:nameOfSymbol,accessibilityDescription:nil)
+    }
     func configure(name:String,detail:String,symbol nameOfSymbol:String) {
         action.stringValue=name
-        symbol.image=NSImage(systemSymbolName:nameOfSymbol,accessibilityDescription:nil)
-        symbol.symbolConfiguration=NSImage.SymbolConfiguration(pointSize:12,weight:.medium)
+        setSymbol(nameOfSymbol)
         updateColors()
         toolTip=name+" · "+detail
         setAccessibilityLabel(name+" · "+detail)

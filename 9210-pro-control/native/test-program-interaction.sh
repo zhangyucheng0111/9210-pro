@@ -4,6 +4,8 @@ NATIVE_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 HARNESS_DIR="$(mktemp -d "${TMPDIR:-/tmp}/9210-program-interaction.XXXXXX")"
 trap 'rm -rf "$HARNESS_DIR"' EXIT
 APP="$HARNESS_DIR/ProgramInteractionChecks.app"
+CHECK=ProgramInteractionChecks
+if [[ "${1:-}" == --layout ]]; then CHECK=StepLayoutChecks; fi
 mkdir -p "$APP/Contents/MacOS" "$APP/Contents/Resources" "$HARNESS_DIR/swift-cache" "$HARNESS_DIR/workspace"
 cp -R "$NATIVE_DIR/Resources/." "$APP/Contents/Resources/"
 cat > "$APP/Contents/Info.plist" <<'PLIST'
@@ -16,5 +18,5 @@ for SOURCE in "$NATIVE_DIR"/Sources/*.swift; do
   fi
 done
 swiftc -swift-version 5 -j 4 -module-cache-path "$HARNESS_DIR/swift-cache" \
-  "${SOURCES[@]}" "$NATIVE_DIR/Tests/ProgramInteractionChecks.swift" -o "$APP/Contents/MacOS/harness"
+  "${SOURCES[@]}" "$NATIVE_DIR/Tests/$CHECK.swift" -o "$APP/Contents/MacOS/harness"
 "$APP/Contents/MacOS/harness" --workspace "$HARNESS_DIR/workspace" --no-auto-connect

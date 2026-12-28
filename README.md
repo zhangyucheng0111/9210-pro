@@ -2,11 +2,17 @@
 
 在Mac上自由编排装头、卸头、吸液、排液、混匀、震荡、等待和循环。两列、四列Split / Pool保留为参考程序，可以从空白建立任意流程。
 
-当前版本为 **[v1.6.3，构建 58](https://github.com/zhangyucheng0111/9210-pro/releases/tag/v1.6.3)**，支持 macOS 14 及以上版本。
+已发布版本为 **[v1.6.5，构建 60](https://github.com/zhangyucheng0111/9210-pro/releases/tag/v1.6.5)**，支持 macOS 14 及以上版本。
 
-[下载 Apple 芯片版](https://github.com/zhangyucheng0111/9210-pro/releases/download/v1.6.3/9210-Pro-Control-1.6.3-Mac-AppleSilicon.zip) · [下载 Intel 版](https://github.com/zhangyucheng0111/9210-pro/releases/download/v1.6.3/9210-Pro-Control-1.6.3-Mac-Intel.zip) · [SHA-256 校验文件](https://github.com/zhangyucheng0111/9210-pro/releases/tag/v1.6.3)
+[下载 Apple 芯片版](https://github.com/zhangyucheng0111/9210-pro/releases/download/v1.6.5/9210-Pro-Control-1.6.5-Mac-AppleSilicon.zip) · [下载 Intel 版](https://github.com/zhangyucheng0111/9210-pro/releases/download/v1.6.5/9210-Pro-Control-1.6.5-Mac-Intel.zip) · [SHA-256 校验文件](https://github.com/zhangyucheng0111/9210-pro/releases/tag/v1.6.5)
 
 解压后打开 **9210 Pro Control.app**。从源码启动可双击 **[Start_Mac.command](Start_Mac.command)**。默认进入模拟模式，生成指令和记录，供检查步骤、参数与顺序。实机动作需要切换到设备模式并连接工作站。
+
+### 单步运行与底板选择（v1.6.5）
+
+- 双击运行单步时，底栏为进度条预留固定位置，运行标记在原单元格内切换。连续双击相邻步骤时，当前行和下一行保持原位。
+- 「补充」列自动使用剩余宽度，减少窄窗口下横向滚动条对底部步骤的遮挡。点击表格下方的报错可查看完整内容。
+- 进入「位置 / 底板」时，与「手动操作」一样，自动选中当前程序的板位组合及对应量程。每个组合保留上次选中的板位。进入后仍可单独切换，切换组合不改变程序，修改坐标后需点击「保存位置」。
 
 ### 两级程序文件夹（v1.6.3）
 
@@ -170,7 +176,7 @@ v0.8.6 已将确认的浅色原生设计正式采用到主应用，旧版及预�
 
 v0.8.5 的零体积与混匀后置空气字段修复继续保留；20／1000µL量程的模拟指令量值检查见 [历史量值验证](mac-review-20261115/UPDATE_0.8.5.md)。模拟核对软件路径与指令换算，实际液量精度仍需实机测量。
 
-从 [v1.6.3 发布页](https://github.com/zhangyucheng0111/9210-pro/releases/tag/v1.6.3) 下载与芯片对应的 ZIP 和 SHA-256 校验文件。包内含独立应用和迁移说明。安装包未经过 Apple 公证，Intel 和 macOS 14／15 尚未进行界面实测。自定义程序和本机参数可通过工作区 JSON 迁移。本机构建产物在 `Mac/releases/`。
+从 [v1.6.5 发布页](https://github.com/zhangyucheng0111/9210-pro/releases/tag/v1.6.5) 下载与芯片对应的 ZIP 和 SHA-256 校验文件。包内含独立应用和迁移说明。安装包未经过 Apple 公证，Intel 和 macOS 14／15 尚未进行界面实测。自定义程序和本机参数可通过工作区 JSON 迁移。本机构建产物在 `Mac/releases/`。
 
 v0.6.1已通过arm64构建、签名及[独立界面验收](9210-pro-control/native/Tests/ui-verification-0.6.1.json)。当时核查界面功能、参数计算、最终发送字节与执行回执的对应关系：核心7,838项、速度2,858项、指令240项及模型126项通过；原169个动作全部可编译，121条历史指令精确匹配保留。详见 [v0.6.1更新说明](mac-review-20261115/UPDATE_0.6.1.md)。
 

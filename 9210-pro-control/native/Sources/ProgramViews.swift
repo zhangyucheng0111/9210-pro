@@ -23,6 +23,7 @@ struct ProgramView:View {
 private struct ProgramEditor:View {
     @ObservedObject var model:AppModel
     @Environment(\.studioAccent) private var accent
+    @State private var showProblem=false
     @Binding var libraryHidden:Bool
     @Binding var showSpeeds:Bool
     @Binding var showCopy:Bool
@@ -52,12 +53,24 @@ private struct ProgramEditor:View {
                     }.buttonStyle(.borderless).disabled(model.programEditingLocked)
                 }.padding(.horizontal,16).padding(.vertical,9)
                 stepTable
+                let hint=model.viewingRunningProgram ? "运行中只读 · 点选步骤可查看参数" : (model.isRunning ? "可编辑当前程序 · 右键操作 · ⌘ 多选 · ⇧ 连选" : "双击运行 · 右键操作 · 拖动排序 · ⌘ 多选 · ⇧ 连选")
                 HStack {
-                    Text(model.viewingRunningProgram ? "运行中只读 · 点选步骤可查看参数" : (model.isRunning ? "可编辑当前程序 · 右键操作 · ⌘ 多选 · ⇧ 连选" : "双击运行 · 右键操作 · 拖动排序 · ⌘ 多选 · ⇧ 连选"))
-                    Spacer()
-                    if count>1 { Text("已选 \(count) 步") }
-                }.font(StudioTypography.caption).foregroundStyle(.secondary).padding(.horizontal,18).padding(.vertical,8)
-                if let problem=model.compileError { Text(problem).font(StudioTypography.caption).foregroundStyle(.red).frame(maxWidth:.infinity,alignment:.leading).padding(.horizontal,18).padding(.bottom,10) }
+                    // A valid single step may clear a previous whole-program error.
+                    // Give the message the same space as the hint in either state.
+                    if let problem=model.compileError {
+                        Button { showProblem=true } label:{
+                            Label(problem,systemImage:"exclamationmark.triangle").lineLimit(1)
+                        }.buttonStyle(.plain).foregroundStyle(.red).help(problem)
+                            .popover(isPresented:$showProblem) {
+                                Text(problem).lineLimit(nil).textSelection(.enabled).frame(width:360,alignment:.leading).padding()
+                            }
+                    } else {
+                        Text(hint).help(hint)
+                    }
+                    Spacer(minLength:0)
+                    if count>1 { Text("已选 \(count) 步").fixedSize() }
+                }.font(StudioTypography.caption).foregroundStyle(.secondary).lineLimit(1)
+                    .padding(.horizontal,18).frame(height:32)
                 Divider()
                 runControls.padding(14)
             } else {
@@ -150,13 +163,24 @@ private extension ProgramEditor {
                     guard model.selection==programID,model.program?.name != value else { return }
                     model.mutate { $0.name=value }
                 }))
-                    .textFieldStyle(.plain).font(StudioTypography.pageTitle).help("点击编辑程序名称").accessibilityLabel("程序名称")
+                    .textFieldStyle(.plain).font(StudioTypography.pageTitle).lineLimit(1)
+                    .help(model.viewingRunningProgram ? model.program?.name ?? "" : "点击编辑程序名称").accessibilityLabel("程序名称")
                     .disabled(model.programEditingLocked)
-                if model.viewingRunningProgram {
-                    Label("只读",systemImage:"lock.fill").font(StudioTypography.caption).foregroundStyle(accent.ink).fixedSize()
-                } else {
+                // Keep the two-line save area in the layout while its read-only label is shown.
+                let readOnly=model.viewingRunningProgram
+                HStack(spacing:8) {
                     Image(systemName:"pencil").font(.system(size:12)).foregroundStyle(.secondary).accessibilityHidden(true)
-                    ContextSaveControls(model:model,title:"保存程序",programScoped:true)
+                    ZStack(alignment:.trailing) {
+                        // Measure the longest save message even while autosave is pending.
+                        Text("已保存 · 自动保存开启").font(StudioTypography.caption).fixedSize().hidden()
+                        ContextSaveControls(model:model,title:"保存程序",programScoped:true)
+                    }
+                }
+                .opacity(readOnly ? 0:1).allowsHitTesting(!readOnly).accessibilityHidden(readOnly)
+                .overlay(alignment:.trailing) {
+                    if readOnly {
+                        Label("只读",systemImage:"lock.fill").font(StudioTypography.caption).foregroundStyle(accent.ink).fixedSize()
+                    }
                 }
             }
             ViewThatFits(in:.horizontal) {

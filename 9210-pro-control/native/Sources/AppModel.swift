@@ -284,9 +284,15 @@ struct ConsoleEntry: Identifiable {
         workspace.rememberPositionSettingsSelection(selection)
         scheduleSave()
     }
+    private var validProgramTableID:Int? {
+        guard let id=program?.worktableID,manualControlTables.contains(where:{ $0.integer("id")==id }) else { return nil }
+        return id
+    }
+    var positionSelectionOnEntry:PositionSettingsSelection {
+        workspace.positionSettingsSelection(tableID:validProgramTableID)
+    }
     func matchManualTableToProgram() {
-        guard let id=program?.worktableID,manualControlTables.contains(where:{ $0.integer("id")==id }) else { return }
-        setManualTable(id)
+        if let id=validProgramTableID { setManualTable(id) }
     }
     func setManualTable(_ id:Int) {
         guard !manualControlsLocked else { return }

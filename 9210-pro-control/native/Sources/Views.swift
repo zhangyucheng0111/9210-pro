@@ -174,26 +174,8 @@ struct MainView: View {
                 }
             }
             Rectangle().fill(accent.rule).frame(height:1)
-            HStack {
-                HStack(spacing:7) {
-                    if model.manualBusy { ProgressView().controlSize(.small) }
-                    else { Image(systemName:model.isRunning ? "play.circle.fill" : "circle.inset.filled").foregroundStyle(model.isRunning ? accent.ink : Color.secondary) }
-                    Text(model.manualBusy ? (model.manualStatus.isEmpty ? "手动操作中…" : model.manualStatus) : model.phase).fontWeight(.medium)
-                }
-                if let name=model.runningProgramName {
-                    Button {
-                        if model.isRunningQuick { tab = .quick }
-                        else { tab = .program;model.revealRunningStep() }
-                    } label:{
-                        Label(name,systemImage:"scope").lineLimit(1).truncationMode(.middle).frame(maxWidth:190,alignment:.leading)
-                    }.buttonStyle(.borderless).help("定位到「\(name)」当前执行的步骤")
-                    ProgressView(value:model.progress).frame(width:140)
-                    Text("\(max(0,model.currentIndex+1)) / \(model.runningStepCount)").monospacedDigit()
-                }
-                Spacer();Text(model.notice).foregroundStyle(.secondary).lineLimit(1).help(model.notice)
-                Rectangle().fill(Style.line).frame(width:1,height:14).padding(.horizontal,4)
-                StudioThemePicker(selection:$accent).fixedSize()
-            }.font(StudioTypography.caption).padding(.leading,18).padding(.trailing,10).frame(minHeight:32).background(accent.canvas)
+            // The bar alone participates in page sizing, never its transient contents.
+            Rectangle().fill(accent.canvas).frame(height:32).overlay { statusBar }
         }.frame(minWidth:1120,minHeight:700)
         .focusedSceneValue(\.onQuickPage,tab == .quick)
         .background(accent.surface,ignoresSafeAreaEdges:[])
@@ -215,6 +197,35 @@ struct MainView: View {
         }
         .alert("操作未完成",isPresented:Binding(get:{ model.error != nil },set:{ if !$0 { model.error=nil } })) { Button("知道了",role:.cancel) { model.error=nil } } message:{ Text(model.error ?? "") }
         .studioTheme(accent)
+    }
+    private var statusBar:some View {
+        let status=model.manualBusy ? (model.manualStatus.isEmpty ? "手动操作中…" : model.manualStatus) : model.phase
+        let name=model.runningProgramName
+        return HStack(spacing:8) {
+            HStack(spacing:7) {
+                Group {
+                    if model.manualBusy { ProgressView().controlSize(.small) }
+                    else { Image(systemName:model.isRunning ? "play.circle.fill" : "circle.inset.filled").foregroundStyle(model.isRunning ? accent.ink : Color.secondary) }
+                }.frame(width:16,height:16)
+                Text(status).fontWeight(.medium).help(status)
+            }.frame(width:210,alignment:.leading)
+            HStack(spacing:8) {
+                Button {
+                    if model.isRunningQuick { tab = .quick }
+                    else { tab = .program;model.revealRunningStep() }
+                } label:{
+                    Label(name ?? "",systemImage:"scope").lineLimit(1).truncationMode(.middle).frame(width:190,alignment:.leading)
+                }.buttonStyle(.borderless).help("定位到「\(name ?? "")」当前执行的步骤")
+                ProgressView(value:model.progress).progressViewStyle(.linear).frame(width:140)
+                Text("\(max(0,model.currentIndex+1)) / \(model.runningStepCount)").monospacedDigit().frame(width:88,alignment:.leading)
+            }
+            .frame(height:24).opacity(name == nil ? 0:1)
+            .disabled(name == nil).allowsHitTesting(name != nil).accessibilityHidden(name == nil)
+            Text(model.notice).foregroundStyle(.secondary).help(model.notice)
+                .frame(maxWidth:.infinity,alignment:.trailing)
+            Rectangle().fill(Style.line).frame(width:1,height:14).padding(.horizontal,4)
+            StudioThemePicker(selection:$accent).fixedSize()
+        }.font(StudioTypography.caption).lineLimit(1).padding(.leading,18).padding(.trailing,10)
     }
 }
 
