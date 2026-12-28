@@ -60,7 +60,7 @@ struct AIHistoryView:View {
                     Button { search="";searching=true } label:{ Image(systemName:"xmark.circle.fill") }
                         .buttonStyle(.borderless).accessibilityLabel("清除搜索")
                 }
-            }.padding(9).background(Color(nsColor:.textBackgroundColor),in:RoundedRectangle(cornerRadius:8))
+            }.padding(9).background(accent.textSurface,in:RoundedRectangle(cornerRadius:8))
                 .padding(.horizontal,16).padding(.bottom,12)
             if let error { Text(error).foregroundStyle(.red).font(.callout).padding(.bottom,8) }
             Divider()
@@ -79,7 +79,7 @@ struct AIHistoryView:View {
                         Divider().padding(.leading,16)
                     }
                 }
-            }.background(Color(nsColor:.textBackgroundColor))
+            }.background(accent.textSurface)
         }
         .task {
             do {

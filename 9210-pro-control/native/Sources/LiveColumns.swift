@@ -32,13 +32,11 @@ private struct LiveColumns<Left:View,Center:View,Right:View>:NSViewRepresentable
     var hideLeading=false
     let left:Left,center:Center,right:Right
     @Environment(\.isEnabled) private var enabled
-    @Environment(\.colorScheme) private var colorScheme
     @Environment(\.studioAccent) private var accent
     // Reinject environment values read by our controls below the hosting boundary.
     private func content<V:View>(_ v:V)->AnyView {
         AnyView(v.frame(maxWidth:.infinity,maxHeight:.infinity,alignment:.topLeading)
-            .disabled(!enabled).environment(\.colorScheme,colorScheme)
-            .studioTheme(accent))
+            .disabled(!enabled).studioTheme(accent))
     }
     private func host<V:View>(_ content:V)->NSHostingView<AnyView> {
         let view=NSHostingView(rootView:self.content(content));view.sizingOptions=[];view.clipsToBounds=true
@@ -49,11 +47,12 @@ private struct LiveColumns<Left:View,Center:View,Right:View>:NSViewRepresentable
                        leftMinimum:leftMinimum,centerMinimum:centerMinimum,rightMinimum:rightMinimum,leftLabel:leftLabel)
     }
     func updateNSView(_ view:PaneLayoutView,context:Context) {
+        if view.appearance?.name != accent.appearance?.name { view.appearance=accent.appearance }
         view.leading.rootView=content(left);view.middle.rootView=content(center)
         view.trailing?.rootView=content(right)
         view.onLeftCommit={ width in if leftWidth != width { leftWidth=width } }
         view.onRightCommit={ width in if let value=rightWidth,value.wrappedValue != width { value.wrappedValue=width } }
-        view.configure(left:leftWidth,right:rightWidth?.wrappedValue ?? 0,enabled:enabled,hideLeading:hideLeading)
+        view.configure(left:leftWidth,right:rightWidth?.wrappedValue ?? 0,enabled:enabled,hideLeading:hideLeading,accent:accent)
     }
 }
 
@@ -86,7 +85,8 @@ final class PaneLayoutView:NSView {
         }
     }
     required init?(coder:NSCoder) { fatalError("init(coder:) has not been implemented") }
-    func configure(left:Double,right:Double,enabled:Bool,hideLeading:Bool=false) {
+    func configure(left:Double,right:Double,enabled:Bool,hideLeading:Bool=false,accent:StudioAccent = .standard) {
+        leftDivider.accent=accent;rightDivider.accent=accent
         leftDivider.enabled=enabled;rightDivider.enabled=enabled
         guard left != savedLeft || right != savedRight || leading.isHidden != hideLeading else { return }
         leading.isHidden=hideLeading;leftDivider.isHidden=hideLeading
@@ -116,6 +116,9 @@ final class PaneLayoutView:NSView {
 }
 
 final class PaneDivider:NSView {
+    var accent=StudioAccent.standard {
+        didSet { if oldValue != accent { needsDisplay=true } }
+    }
     var actual=210.0,minimum=170.0,maximum=1000.0
     var reversed=false,enabled=true
     var onResize:((Double)->Void)?
@@ -126,9 +129,9 @@ final class PaneDivider:NSView {
     override func acceptsFirstMouse(for event:NSEvent?)->Bool { true }
     override func resetCursorRects() { addCursorRect(bounds,cursor:.resizeLeftRight) }
     override func draw(_ dirtyRect:NSRect) {
-        NSColor.white.setFill();bounds.fill()
-        NSColor.black.withAlphaComponent(0.12).setFill();NSRect(x:bounds.midX-0.5,y:0,width:1,height:bounds.height).fill()
-        NSColor.secondaryLabelColor.withAlphaComponent(0.65).setFill();NSBezierPath(roundedRect:NSRect(x:bounds.midX-1,y:bounds.midY-10,width:2,height:20),xRadius:1,yRadius:1).fill()
+        accent.surfaceColor.setFill();bounds.fill()
+        accent.inkColor.withAlphaComponent(0.17).setFill();NSRect(x:bounds.midX-0.5,y:0,width:1,height:bounds.height).fill()
+        accent.indicatorColor.withAlphaComponent(0.78).setFill();NSBezierPath(roundedRect:NSRect(x:bounds.midX-1,y:bounds.midY-10,width:2,height:20),xRadius:1,yRadius:1).fill()
     }
     override func mouseDown(with event:NSEvent) {
         guard enabled else { return }

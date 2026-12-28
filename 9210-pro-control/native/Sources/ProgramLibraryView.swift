@@ -81,7 +81,7 @@ struct ProgramLibraryView:View {
                         .buttonStyle(.plain).foregroundStyle(.secondary).accessibilityLabel("清空搜索")
                 }
             }.font(StudioTypography.metadata).padding(.leading,10).padding(.trailing,6).frame(height:34)
-                .background(Style.surface,in:RoundedRectangle(cornerRadius:10))
+                .background(accent.surface,in:RoundedRectangle(cornerRadius:10))
                 .overlay(RoundedRectangle(cornerRadius:10).strokeBorder(searchFocused ? accent.fill : Style.line).allowsHitTesting(false))
                 .padding(.horizontal,12).padding(.bottom,9)
             ProgramLibraryTable(model:model,rows:visible,searching:!query.isEmpty,sidebarSelection:$sidebarSelection,toggleFolder:{ id in
@@ -121,7 +121,7 @@ struct ProgramLibraryView:View {
                 .menuStyle(.borderlessButton).menuIndicator(.hidden).fixedSize().accessibilityLabel("程序更多操作")
             }.padding(.horizontal,10).padding(.vertical,8).disabled(model.programLibraryLocked)
         }
-        .background(accent.canvas).disabled(model.programNavigationLocked)
+        .background(accent.rail).disabled(model.programNavigationLocked)
         .onChange(of:activeProgramFolder) { _, id in if let id=id { expandedFolders.insert(id) } }
         .onChange(of:model.workspaceIdentity) { _,_ in expandedFolders=[];search="";folderEdit=nil;moveRequest=nil;pendingDeletion=nil }
         .sheet(item:$folderEdit) { edit in

@@ -101,7 +101,7 @@ struct PositionSettingsView:View {
                         Text("未指定").tag(0);Text("20 µL").tag(20);Text("1000 µL").tag(1000)
                     }.labelsHidden().disabled(table.isEmpty)
                 }.frame(width:116,alignment:.leading)
-            }.font(StudioTypography.metadata).tint(Style.ink)
+            }.font(StudioTypography.metadata).tint(accent.isDark ? accent.indicator : Style.ink)
         }.padding(.horizontal,18).padding(.vertical,compact ? 9 : 18)
     }
     private var tableName:Binding<String> {
@@ -118,7 +118,7 @@ struct PositionSettingsView:View {
         Text("T\(number)").font(.system(size:large ? 18 : 12,weight:.semibold,design:.rounded))
             .foregroundStyle(selected ? Color.white : Style.graphite)
             .frame(width:large ? 46 : 36,height:large ? 42 : 25)
-            .background(selected ? accent.ink : Style.canvas,in:RoundedRectangle(cornerRadius:large ? 13 : 8))
+            .background(selected ? (accent.isDark ? accent.button : accent.ink) : accent.canvas,in:RoundedRectangle(cornerRadius:large ? 13 : 8))
     }
     private func plateColumns(_ item:JSONObject?,selected:Bool=false,height:CGFloat=34)->some View {
         HStack(spacing:8) {
@@ -164,7 +164,7 @@ struct PositionSettingsView:View {
             }.padding(.horizontal,18).padding(.top,compact ? 8 : 18).padding(.bottom,compact ? 6 : 12)
             plateColumns(nil,height:compact ? 28 : 34).foregroundStyle(Style.secondaryInk)
                 .frame(maxWidth:positions.isEmpty ? nil : plateHeaderWidth)
-                .background(Style.canvas,in:RoundedRectangle(cornerRadius:10)).padding(.horizontal,10)
+                .background(accent.canvas,in:RoundedRectangle(cornerRadius:10)).padding(.horizontal,10)
             GeometryReader { area in
                 let height=max(compact ? 27 : 32,min(47,floor(area.size.height/CGFloat(max(8,positions.count)))-3))
                 StudioSelectionList(items:positions.map(\.plateID),selection:plateNumber,select:selectPlate) { number,selected in
@@ -194,7 +194,7 @@ struct PositionSettingsView:View {
                 ContextSaveControls(model:model,title:"保存组合与耗材")
                     .help("组合与耗材会自动保存。位置草稿请使用“保存位置”。")
             }.buttonStyle(StudioButtonStyle(compact:true)).padding(.horizontal,18).padding(.vertical,compact ? 8 : 12)
-        }.background(Style.surface).disabled(model.isRunning || model.manualBusy || model.isStopping)
+        }.background(accent.surface).disabled(model.isRunning || model.manualBusy || model.isStopping)
     }
     private var plateHeading:some View {
         HStack(spacing:12) {
@@ -233,7 +233,7 @@ struct PositionSettingsView:View {
                     }
                 }.disabled(model.isRunning || model.manualBusy || model.isStopping)
             }
-        }.background(accent.canvas)
+        }.background(accent.worktop)
     }
     private var materialPanel:some View {
         HStack(spacing:10) {
@@ -241,7 +241,7 @@ struct PositionSettingsView:View {
             Picker("选择耗材",selection:$materialID) {
                 Text("请选择耗材").tag(0)
                 ForEach(materials,id:\.consumableID) { material in Text(material.text("Name")).tag(material.integer("consumable_id")) }
-            }.labelsHidden().tint(Style.ink).frame(maxWidth:280,alignment:.leading)
+            }.labelsHidden().tint(accent.isDark ? accent.indicator : Style.ink).frame(maxWidth:280,alignment:.leading)
             Spacer(minLength:0)
             Button("应用到 T\(plateNumber)") {
                 if let material=materials.first(where:{ $0.integer("consumable_id")==materialID }) {
@@ -347,7 +347,7 @@ struct PositionSettingsView:View {
             }
             Picker("孔行 Y 方向",selection:Binding(get:{ (calibrationPlate["_macFirstRow"] as? Bool ?? (plateNumber<=plates.count/2)) ? 1 : 0 },set:{ value in updateCalibration { $0.set("_macFirstRow",value:value==1) } })) {
                 Text("行号增加，Y 减小").tag(1);Text("行号增加，Y 增大").tag(0)
-            }.tint(Style.ink)
+            }.tint(accent.isDark ? accent.indicator : Style.ink)
             Button {
                 let values=model.positionMM;guard values.count==4 else { return }
                 updateCalibration { draft in for (i,key) in ["XPos","YPos","ZPos"].enumerated() { draft.set(key,value:formatNumber(values[i])) } }
@@ -600,7 +600,7 @@ struct SpeedSettingsView:View {
         LiveTwoColumns(leftWidth:$leftWidth,minimum:200,rightMinimum:432,label:"调整设置列表与参数栏宽度",left:navigation,right:Group {
             if page=="speeds" { speedDetail }
             else { parameterDetail }
-        }.frame(maxWidth:.infinity,maxHeight:.infinity,alignment:.top).background(accent.canvas))
+        }.frame(maxWidth:.infinity,maxHeight:.infinity,alignment:.top).background(accent.worktop))
         .disabled(model.manualControlsLocked)
         .onChange(of:page) { editPlunger=false }
         .onChange(of:parameterGroup) { editPlunger=false }
@@ -643,7 +643,7 @@ struct SpeedSettingsView:View {
             }
             StudioRule()
             Button("恢复默认栏宽") { leftWidth=220 }.buttonStyle(StudioButtonStyle(compact:true)).padding(12)
-        }.frame(maxHeight:.infinity,alignment:.topLeading).background(Style.surface)
+        }.frame(maxHeight:.infinity,alignment:.topLeading).background(accent.surface)
     }
     private func speedSymbol(_ type:String)->String {
         let symbols=["XSpeed":"arrow.left.and.right","YSpeed":"arrow.up.and.down","ZSpeed":"arrow.up.and.down.square","AspSpeed":"eyedropper","TrapSpeed":"drop","MixAspSpeed":"arrow.triangle.2.circlepath","MixTrapSpeed":"arrow.triangle.2.circlepath","BlowSpeed":"wind","LoadSecondSpeed":"arrow.down.to.line","UnLoadSpeed":"arrow.up.to.line"]
@@ -676,7 +676,7 @@ struct SpeedSettingsView:View {
                             StudioRule()
                             HStack(spacing:22) {
                                 Text("\(row.gear)").font(.system(size:13,weight:.semibold,design:.rounded))
-                                    .frame(width:40,height:26).background(Style.canvas,in:RoundedRectangle(cornerRadius:8))
+                                    .frame(width:40,height:26).background(accent.canvas,in:RoundedRectangle(cornerRadius:8))
                                 speedValue(row,key:"accSpeed")
                                 speedValue(row,key:"speed")
                             }.frame(height:46)
@@ -710,7 +710,7 @@ struct SpeedSettingsView:View {
                 tables["SpeedConfig"]=all
             }
         })
-        return SpeedValueEditor(text:text,label:label,tint:key=="speed" ? accent.fill : Style.secondaryInk)
+        return SpeedValueEditor(text:text,label:label,tint:key=="speed" ? accent.fill : (accent.isDark ? accent.secondary : Style.secondaryInk))
     }
     @ViewBuilder private var parameterDetail:some View {
         if let group=selectedParameters {
@@ -767,6 +767,7 @@ private struct SpeedSlider:NSViewRepresentable {
     let label:String
     let tint:Color
     @Environment(\.isEnabled) private var enabled
+    @Environment(\.studioAccent) private var accent
 
     func makeNSView(context:Context)->Control {
         let slider=Control()
@@ -780,6 +781,8 @@ private struct SpeedSlider:NSViewRepresentable {
     }
     func updateNSView(_ slider:Control,context:Context) {
         slider.isEnabled=enabled
+        slider.appearance=accent.appearance
+        slider.accent=accent
         slider.trackFillColor=NSColor(tint)
         slider.setAccessibilityLabel(label)
         if !slider.dragging { slider.integerValue=SpeedTable.valueRule.intValue(text) ?? 0 }
@@ -795,6 +798,7 @@ private struct SpeedSlider:NSViewRepresentable {
         CGSize(width:proposal.width ?? 120,height:32)
     }
     final class Control:NSSlider {
+        var accent=StudioAccent.standard
         private var offset:CGFloat?
         private let radius:CGFloat=8
         private var travel:CGFloat { max(1,bounds.width-2*radius) }
@@ -805,14 +809,15 @@ private struct SpeedSlider:NSViewRepresentable {
         override func draw(_ dirtyRect:NSRect) {
             let tint=trackFillColor ?? .controlAccentColor
             let track=NSRect(x:radius,y:bounds.midY-2,width:travel,height:4)
-            NSColor(white:0.9,alpha:1).setFill()
+            let rail=accent.isDark ? accent.secondaryColor.withAlphaComponent(0.25) : NSColor(white:0.9,alpha:1)
+            rail.setFill()
             NSBezierPath(roundedRect:track,xRadius:2,yRadius:2).fill()
             tint.withAlphaComponent(isEnabled ? 1 : 0.4).setFill()
             NSBezierPath(roundedRect:NSRect(x:radius,y:track.minY,width:center-radius,height:4),xRadius:2,yRadius:2).fill()
             let knob=NSRect(x:center-radius,y:bounds.midY-radius,width:2*radius,height:2*radius)
             NSBezierPath(ovalIn:knob).fill()
             let inset:CGFloat=dragging ? 4 : 2
-            NSColor.white.setFill()
+            (accent.isDark ? accent.canvasColor : NSColor.white).setFill()
             NSBezierPath(ovalIn:knob.insetBy(dx:inset,dy:inset)).fill()
         }
         @objc func changed() { onChange?(Int(doubleValue.rounded()),dragging) }

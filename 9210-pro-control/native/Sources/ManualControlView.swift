@@ -71,7 +71,7 @@ struct ManualControlView:View {
                     }.buttonStyle(StudioChoiceStyle(selected:active))
                         .accessibilityAddTraits(active ? .isSelected : [])
                 }.padding(.horizontal,10).disabled(model.manualControlsLocked)
-            }.background(Style.surface),
+            }.background(accent.surface),
             right:
             VStack(spacing:0) {
               GeometryReader { area in
@@ -129,7 +129,7 @@ struct ManualControlView:View {
                   Divider()
                   fixedExecutionBar(valid:problem==nil)
               }
-            }.frame(minWidth:640).background(accent.canvas)
+            }.frame(minWidth:640).background(accent.worktop)
         )
         .groupBoxStyle(StudioGroupBoxStyle())
         .sheet(isPresented:$showSpeeds) { ManualSpeedsSheet(model:model) }
@@ -194,7 +194,7 @@ struct ManualControlView:View {
         }
         .padding(.horizontal,24).padding(.vertical,16)
         .frame(maxWidth:1020,alignment:.leading).frame(maxWidth:.infinity,alignment:.center)
-        .background(Style.surface)
+        .background(accent.surface)
     }
 
     private func positionSelector(event:Int,material:JSONObject)->some View {
@@ -235,7 +235,7 @@ struct ManualControlView:View {
                 ScrollView(.horizontal) {
                     WellGrid(rows:rows,columns:columns,row:row,column:column,cellSize:24,select:{ r,c in model.setManualPosition(event:event,row:r,column:c) })
                 }.frame(maxWidth:24+Double(columns)*28).frame(height:28+Double(rows)*28)
-                    .padding(10).background(Style.canvas,in:RoundedRectangle(cornerRadius:14))
+                    .padding(10).background(accent.canvas,in:RoundedRectangle(cornerRadius:14))
                     .frame(maxWidth:.infinity)
                 if valid {
                     Text("起点 \(WellAddress.label(row:row,column:column)) → \(WellAddress.label(row:rows-1,column:columns-1)) · \(count) 排 · \((rows-row)*count) 孔")

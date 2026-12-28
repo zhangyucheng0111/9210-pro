@@ -107,7 +107,7 @@ struct LibrarySettingsView:View {
                 Spacer(minLength:8)
                 Button("删除",role:.destructive) { deleteRecord() }.disabled(selected.isEmpty)
             }.buttonStyle(StudioButtonStyle(compact:true)).padding(14)
-        }.background(Style.surface)
+        }.background(accent.surface)
     }
     private var detail:some View {
         VStack(alignment:.leading,spacing:0) {
@@ -127,7 +127,7 @@ struct LibrarySettingsView:View {
             } else {
                 Text("选择一条记录查看参数").font(StudioTypography.body).foregroundStyle(.secondary).frame(maxWidth:.infinity,maxHeight:.infinity)
             }
-        }.frame(maxWidth:960).frame(maxWidth:.infinity,maxHeight:.infinity,alignment:.top).background(accent.canvas)
+        }.frame(maxWidth:960).frame(maxWidth:.infinity,maxHeight:.infinity,alignment:.top).background(accent.worktop)
     }
     private func moduleLabel(_ module:Int)->String { module>0 ? "\(module) µL" : "未指定模块" }
     private func rowName(_ row:JSONObject)->String {

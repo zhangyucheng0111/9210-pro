@@ -22,7 +22,11 @@ struct WellGrid:NSViewRepresentable {
 
 @MainActor final class WellGridView:NSView {
     var accent=StudioAccent.standard {
-        didSet { if oldValue != accent { needsDisplay=true } }
+        didSet {
+            guard oldValue != accent else { return }
+            appearance=accent.appearance
+            needsDisplay=true
+        }
     }
     private(set) var rows=0,columns=0,row=0,column=0
     private var size=18.0,enabled=true
@@ -131,14 +135,14 @@ struct WellGrid:NSViewRepresentable {
     }
     override func draw(_ dirtyRect:NSRect) {
         guard rows*columns>0 else { return }
-        let header:[NSAttributedString.Key:Any]=[.font:NSFont.monospacedDigitSystemFont(ofSize:11,weight:.regular),.foregroundColor:NSColor.secondaryLabelColor]
-        let highlight:[NSAttributedString.Key:Any]=[.font:NSFont.monospacedDigitSystemFont(ofSize:11,weight:.bold),.foregroundColor:NSColor.labelColor]
+        let header:[NSAttributedString.Key:Any]=[.font:NSFont.monospacedDigitSystemFont(ofSize:11,weight:.regular),.foregroundColor:accent.isDark ? accent.secondaryColor : NSColor.secondaryLabelColor]
+        let highlight:[NSAttributedString.Key:Any]=[.font:NSFont.monospacedDigitSystemFont(ofSize:11,weight:.bold),.foregroundColor:accent.inkColor]
         let target=hovered ?? (window?.firstResponder===self ? keyboardFocus : nil) ?? start
         func label(_ text:String,_ rect:NSRect,active:Bool) {
             guard needsToDraw(rect) else { return }
             let attributes=active ? highlight : header
             if active {
-                accent.color.withAlphaComponent(0.15).setFill()
+                (accent.isDark ? accent.selectionColor : accent.color.withAlphaComponent(0.15)).setFill()
                 NSBezierPath(roundedRect:rect.insetBy(dx:0,dy:1),xRadius:6,yRadius:6).fill()
             }
             let string=text as NSString, extent=string.size(withAttributes:attributes)
@@ -161,15 +165,18 @@ struct WellGrid:NSViewRepresentable {
                 if i != origin,needsToDraw(rect(at:i)) { (origin != nil && r>=row && c>=column ? selected : empty).appendOval(in:rect(at:i).insetBy(dx:1.5,dy:1.5)) }
             }
         }
-        NSColor.white.setFill();empty.fill()
-        NSColor.black.withAlphaComponent(0.24).setStroke();empty.stroke()
-        let tint=accent.color
-        tint.withAlphaComponent(0.10).setFill();selected.fill()
-        tint.withAlphaComponent(0.58).setStroke();selected.stroke()
+        (accent.isDark ? accent.canvasColor : NSColor.white).setFill();empty.fill()
+        let emptyOutline=accent.isDark ? accent.secondaryColor.withAlphaComponent(0.50) : accent.inkColor.withAlphaComponent(0.34)
+        emptyOutline.setStroke();empty.stroke()
+        let tint=accent.indicatorColor
+        accent.selectionColor.setFill();selected.fill()
+        tint.withAlphaComponent(accent.isDark ? 1 : 0.85).setStroke();selected.stroke()
         if let origin=origin {
             let rect=rect(at:origin)
             if dirtyRect.intersects(rect) {
-                tint.setFill();NSBezierPath(ovalIn:rect.insetBy(dx:0.5,dy:0.5)).fill()
+                let circle=NSBezierPath(ovalIn:rect.insetBy(dx:0.5,dy:0.5))
+                accent.buttonColor.setFill();circle.fill()
+                if accent.isDark { tint.setStroke();circle.stroke() }
                 let mark=NSBezierPath();mark.lineWidth=max(1.4,size*0.07);mark.lineCapStyle = .round;mark.lineJoinStyle = .round
                 mark.move(to:NSPoint(x:rect.minX+size*0.31,y:rect.minY+size*0.51))
                 mark.line(to:NSPoint(x:rect.minX+size*0.45,y:rect.minY+size*0.65))

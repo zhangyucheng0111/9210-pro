@@ -75,7 +75,7 @@ struct PlateMap:View {
                     .foregroundStyle(selected ? accent.ink : Style.secondaryInk)
             }
             .padding(.horizontal,compact ? 7 : 3).frame(maxWidth:.infinity).frame(height:tileHeight)
-            .background(selected ? Color.clear : Style.canvas,in:shape)
+            .background(selected ? Color.clear : accent.canvas,in:shape)
             .overlay(shape.strokeBorder(selected ? accent.fill : Style.line,lineWidth:selected ? 1.6 : 0.8))
             .overlay(alignment:.topTrailing) {
                 if selected {

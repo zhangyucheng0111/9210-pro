@@ -214,7 +214,7 @@ struct AIAssistantView:View {
                     }
                     Color.clear.frame(height:1).id("end")
                 }.padding(18)
-            }.background(Color(nsColor:.textBackgroundColor))
+            }.background(accent.textSurface)
             .onAppear {
                 DispatchQueue.main.async {
                     if let hit { proxy.scrollTo(hit,anchor:.center) }
@@ -316,7 +316,8 @@ struct AIAssistantView:View {
                 ZStack(alignment:.topLeading) {
                     if chat.input.isEmpty && voice.transcript.isEmpty {
                         Text(voice.active ? "听写的文字会显示在这里…" : (chat.hasDraft ? "继续调整草稿…" : "输入问题或修改要求…")).font(.system(size:14))
-                            .foregroundStyle(.tertiary).padding(.top,2).allowsHitTesting(false)
+                            .foregroundStyle(accent.isDark ? accent.secondary : Color(nsColor:.tertiaryLabelColor))
+                            .padding(.top,2).allowsHitTesting(false)
                     }
                     AIComposer(text:$chat.input,focused:$typing,dictation:voice.active ? voice.transcript : nil,
                                cancelDictation:voice.cancel,submit:send).frame(height:54)
@@ -348,7 +349,7 @@ struct AIAssistantView:View {
                         }
                     }.frame(minHeight:30)
                 }
-            }.padding(11).background(Color(nsColor:.textBackgroundColor),in:RoundedRectangle(cornerRadius:12))
+            }.padding(11).background(accent.textSurface,in:RoundedRectangle(cornerRadius:12))
                 .overlay(RoundedRectangle(cornerRadius:12).stroke(typing ? accent.fill : Color(nsColor:.separatorColor)))
         }.padding(14)
     }
@@ -373,7 +374,7 @@ struct AIAssistantView:View {
             }
         }
         .frame(minWidth:448,minHeight:560)
-        .background(accent.canvas)
+        .background(accent.worktop)
         .sheet(isPresented:$settings) { AIProviderSettings(providers:providers) }
         .sheet(isPresented:$review) {
             if let batch=chat.library,chat.hasBatch {
@@ -397,7 +398,7 @@ struct AIAssistantView:View {
         .onChange(of:chat.threadID) { _,_ in voice.cancel() }
         .onAppear { typing=true }
         .onDisappear { voice.cancel();chat.cancel() }
-        .studioTheme(accent).preferredColorScheme(.light)
+        .studioTheme(accent).preferredColorScheme(accent.scheme)
     }
     private func resetIfChanged() {
         if chat.contextChanged(model) { review=false;chat.reset();chat.status="已切换编辑范围，开始新对话。" }

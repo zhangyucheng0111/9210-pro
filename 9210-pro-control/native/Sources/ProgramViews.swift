@@ -2,7 +2,7 @@ import SwiftUI
 import AppKit
 struct ProgramView:View {
     let model:AppModel
-    @State private var libraryHidden=true
+    @State private var libraryHidden=false
     @State private var showSpeeds=false
     @State private var showCopy=false
     @State private var showPositions=false
@@ -69,7 +69,7 @@ private struct ProgramEditor:View {
                 Button("新建自由程序…") { model.showNewProgram=true }.buttonStyle(.borderedProminent).padding(.top,14).disabled(model.programEditingLocked)
                 Spacer()
             }
-        }.background(Style.surface)
+        }.background(accent.surface)
     }
     private var stepTable:some View { StepTableView(model:model,selection:model.selectedSteps) }
 }
@@ -129,7 +129,7 @@ private struct ProgramInspector:View {
                     }
                 } else { Text("添加或选择一个步骤").foregroundStyle(.secondary) }
             }.padding(.vertical,18).padding(.horizontal,16).frame(maxWidth:.infinity,alignment:.leading)
-        }.background(Style.surface)
+        }.background(accent.surface)
     }
 }
 
@@ -164,17 +164,19 @@ private extension ProgramEditor {
                     tablePicker.fixedSize()
                     rangePicker
                     Spacer(minLength:0)
+                    ProgramDeckButton(model:model)
                     speedButton
                 }.fixedSize(horizontal:true,vertical:false)
                 VStack(alignment:.leading,spacing:10) {
                     HStack(spacing:12) { tablePicker;rangePicker }
-                    speedButton
+                    HStack(spacing:10) { ProgramDeckButton(model:model);speedButton }
                 }
-            }.controlSize(.small).disabled(model.programEditingLocked)
+            }.controlSize(.small)
         }
     }
     private var tablePicker:some View {
         Picker("台面",selection:Binding(get:{ model.program?.worktableID ?? 8 },set:{ model.setProgramTable($0) })) { ForEach((model.workspace.tables["WorkTable"] as? [JSONObject] ?? []).filter { $0.integer("Model")==1 },id:\.selfID) { t in Text(t.text("NickName","台面 \(t.integer("id"))")).tag(t.integer("id")) } }
+            .disabled(model.programEditingLocked)
     }
     private var rangePicker:some View {
         Text((model.program.flatMap { try? model.workspace.resolvedTableHeadRange($0.worktableID) }).map { "\($0) µL · 随组合" } ?? "组合未指定移液头")
@@ -182,6 +184,7 @@ private extension ProgramEditor {
     }
     private var speedButton:some View {
         Button { showSpeeds=true } label:{ Label("通用速度…",systemImage:"slider.horizontal.3") }
+            .disabled(model.programEditingLocked)
     }
     var runControls:some View {
         ViewThatFits(in:.horizontal) {
@@ -313,6 +316,7 @@ struct BatchPositionsSheet:View {
 }
 
 struct StepPositionFields:View {
+    @Environment(\.studioAccent) private var accent
     @Binding var raw:JSONObject
     let plates:[JSONObject]
     @State private var cellSize=18.0
@@ -333,7 +337,7 @@ struct StepPositionFields:View {
                     let size=max(columns<=12 ? 14.0 : 18.0,min(42,((geometry.size.width-28)/Double(columns)-4).rounded(.down)))
                     Color.clear.onChange(of:size,initial:true) { _,new in if cellSize != new { cellSize=new } }
                 } }
-                .padding(.vertical,10).padding(.horizontal,6).background(Style.canvas,in:RoundedRectangle(cornerRadius:14))
+                .padding(.vertical,10).padding(.horizontal,6).background(accent.canvas,in:RoundedRectangle(cornerRadius:14))
             if valid {
                 Text("起点 \(WellAddress.label(row:row,column:column)) → \(WellAddress.label(row:rows-1,column:columns-1)) · \((rows-row)*(columns-column)) 孔").font(StudioTypography.caption).monospacedDigit()
             }

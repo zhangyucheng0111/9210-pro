@@ -1,13 +1,23 @@
 import SwiftUI
 import AppKit
 
+private struct QuickPageKey:FocusedValueKey { typealias Value=Bool }
+extension FocusedValues {
+    var onQuickPage:Bool? {
+        get { self[QuickPageKey.self] }
+        set { self[QuickPageKey.self]=newValue }
+    }
+}
+
 private enum StudioPage:String,CaseIterable {
     case program="程序 / 单步",manual="手动操作",position="位置 / 底板"
     case speed="速度 / 设备参数",library="液体 / 耗材",log="通信记录"
-    static let primary:[StudioPage]=[.program,.manual,.position,.speed,.library]
+    case quick="快捷运行"
+    static let primary:[StudioPage]=[.program,.quick,.manual,.position,.speed,.library]
     var symbol:String {
         switch self {
         case .program:return "list.bullet.rectangle"
+        case .quick:return "bolt.fill"
         case .manual:return "hand.point.up.left"
         case .position:return "square.grid.2x2"
         case .speed:return "speedometer"
@@ -52,11 +62,12 @@ private struct StudioPages:NSViewRepresentable {
         }
     }
     private var content:AnyView {
-        AnyView(page.disabled(disabled).studioTheme(accent).environment(\.colorScheme,.light))
+        AnyView(page.disabled(disabled).studioTheme(accent))
     }
     @ViewBuilder private var page:some View {
         switch selection {
         case .program:ProgramView(model:model)
+        case .quick:QuickRunView(model:model).id(model.workspaceIdentity)
         case .manual:ManualControlView(model:model,bluetooth:model.bluetooth)
         case .position:PositionSettingsView(model:model,bluetooth:model.bluetooth)
         case .speed:SpeedSettingsView(model:model)
@@ -81,25 +92,31 @@ struct MainView: View {
         default:return false
         }
     }
-    private func navigation(icons:Bool)->some View {
-        HStack(spacing:3) {
-            ForEach(StudioPage.primary,id:\.self) { page in
+    private func navigation(icons:Bool,compact:Bool=false)->some View {
+        let moreSelected=tab == .log || (compact && (tab == .speed || tab == .library))
+        return HStack(spacing:3) {
+            ForEach(compact ? [StudioPage.program,.quick,.manual,.position] : StudioPage.primary,id:\.self) { page in
                 Button { tab=page } label:{
                     HStack(spacing:6) {
                         if icons { Image(systemName:page.symbol).accessibilityHidden(true) }
                         Text(page.rawValue)
                     }.padding(.horizontal,icons ? 11 : 8).frame(height:34)
-                }.buttonStyle(StudioChoiceStyle(selected:tab==page))
+                }.buttonStyle(StudioNavigationStyle(selected:tab==page))
                     .accessibilityAddTraits(tab==page ? .isSelected : [])
             }
             Menu {
+                if compact {
+                    Button {tab = .speed} label:{Label(StudioPage.speed.rawValue,systemImage:StudioPage.speed.symbol)}
+                    Button {tab = .library} label:{Label(StudioPage.library.rawValue,systemImage:StudioPage.library.symbol)}
+                    Divider()
+                }
                 Button { tab = .log } label:{ Label(StudioPage.log.rawValue,systemImage:StudioPage.log.symbol) }
             } label:{
                 Image(systemName:"ellipsis.circle").font(.system(size:16))
-            }.menuStyle(.borderlessButton).menuIndicator(.hidden).tint(tab == .log ? accent.ink : Style.ink)
+            }.menuStyle(.borderlessButton).menuIndicator(.hidden).tint(moreSelected ? accent.ink : accent.toolbarText)
                 .fixedSize().frame(width:34,height:34)
-                .background(tab == .log ? accent.selection : Color.clear,in:RoundedRectangle(cornerRadius:10))
-                .accessibilityLabel("更多").help("更多 · 通信记录")
+                .background { if moreSelected { StudioActiveTab() } }
+                .accessibilityLabel("更多").help(compact ? "速度、液体与通信记录":"更多 · 通信记录")
         }.fixedSize()
     }
     var body:some View {
@@ -110,38 +127,41 @@ struct MainView: View {
                         ForEach(0..<3,id:\.self) { row in
                             GridRow {
                                 ForEach(0..<3,id:\.self) { column in
-                                    Circle().fill(row==0 && column==0 ? accent.fill : Style.ink).frame(width:4,height:4)
+                                    Circle().fill(row==0 && column==0 ? accent.toolbarMark : accent.toolbarText).frame(width:4,height:4)
                                 }
                             }
                         }
                     }.accessibilityHidden(true)
-                    Text("9210 Pro").font(.system(size:18,weight:.semibold)).fixedSize()
+                    Text("9210 Pro").font(.system(size:18,weight:.semibold)).foregroundStyle(accent.toolbarText).fixedSize()
                 }
                 ViewThatFits(in:.horizontal) {
                     navigation(icons:true)
                     navigation(icons:false)
+                    navigation(icons:false,compact:true)
                 }
                 Spacer(minLength:4)
                 Button { openWindow(id:"ai-assistant") } label:{
                     Label("AI 助手",systemImage:"sparkles").fixedSize()
                 }.buttonStyle(StudioButtonStyle()).help("AI 程序助手 ⇧⌘I")
-                Rectangle().fill(Style.line).frame(width:1,height:20)
+                Rectangle().fill(accent.toolbarText.opacity(0.18)).frame(width:1,height:20)
                 HStack(spacing:7) {
-                    Circle().fill(bluetooth.ready ? accent.fill : Color.secondary.opacity(0.55)).frame(width:7,height:7)
-                    Text(bluetooth.status).font(StudioTypography.metadata).foregroundStyle(.secondary)
+                    Circle().fill(bluetooth.ready ? accent.toolbarMark : accent.toolbarCaption.opacity(0.55)).frame(width:7,height:7)
+                    Text(bluetooth.status).font(StudioTypography.metadata).foregroundStyle(accent.toolbarCaption)
                         .lineLimit(1).truncationMode(.tail).help(bluetooth.status)
                 }.frame(minWidth:54,alignment:.leading).layoutPriority(-1)
                 Button("连接…") { model.showDevice=true }.buttonStyle(StudioButtonStyle())
                     .disabled(model.isRunning || model.manualBusy || model.isStopping)
                 Picker("模式",selection:$model.mode) { Text("模拟").tag("simulation");Text("实机").tag("hardware") }
-                    .pickerStyle(.segmented).labelsHidden().frame(width:116).tint(Style.ink)
+                    .pickerStyle(.segmented).labelsHidden().frame(width:116).tint(accent.toolbarText)
                     .disabled(model.isRunning || model.manualBusy || model.isStopping || bluetooth.busy)
                 Button("复位") { model.resetDevice() }.buttonStyle(StudioButtonStyle()).disabled(!model.canReset)
                 Button(role:.destructive) { model.stop() } label: { Label("停止",systemImage:"stop.fill") }
                     .tint(.red)
                     .disabled(model.isStopping || (!model.isRunning && !model.manualBusy && !bluetooth.ready))
-            }.controlSize(.regular).padding(.horizontal,18).frame(height:56).background(accent.canvas,ignoresSafeAreaEdges:[])
-            Rectangle().fill(Style.line).frame(height:1)
+            }.controlSize(.regular).padding(.horizontal,18).frame(height:56)
+                .background(accent.toolbar,ignoresSafeAreaEdges:[])
+                .environment(\.colorScheme,accent.darkToolbar ? .dark:.light)
+            Rectangle().fill(accent.rule).frame(height:1)
             StudioPages(model:model,selection:tab,disabled:pageDisabled)
             .onChange(of:tab) { _,page in
                 pendingManualTableSync = page == .manual && model.manualControlsLocked
@@ -153,17 +173,20 @@ struct MainView: View {
                     model.matchManualTableToProgram()
                 }
             }
-            Rectangle().fill(Style.line).frame(height:1)
+            Rectangle().fill(accent.rule).frame(height:1)
             HStack {
                 HStack(spacing:7) {
                     if model.manualBusy { ProgressView().controlSize(.small) }
                     else { Image(systemName:model.isRunning ? "play.circle.fill" : "circle.inset.filled").foregroundStyle(model.isRunning ? accent.ink : Color.secondary) }
                     Text(model.manualBusy ? (model.manualStatus.isEmpty ? "手动操作中…" : model.manualStatus) : model.phase).fontWeight(.medium)
                 }
-                if let id=model.runningProgramID,let running=model.workspace.programs.first(where:{ $0.id==id }) {
-                    Button { tab = .program;model.revealRunningStep() } label:{
-                        Label(running.name,systemImage:"scope").lineLimit(1).truncationMode(.middle).frame(maxWidth:190,alignment:.leading)
-                    }.buttonStyle(.borderless).help("定位到「\(running.name)」当前执行的步骤")
+                if let name=model.runningProgramName {
+                    Button {
+                        if model.isRunningQuick { tab = .quick }
+                        else { tab = .program;model.revealRunningStep() }
+                    } label:{
+                        Label(name,systemImage:"scope").lineLimit(1).truncationMode(.middle).frame(maxWidth:190,alignment:.leading)
+                    }.buttonStyle(.borderless).help("定位到「\(name)」当前执行的步骤")
                     ProgressView(value:model.progress).frame(width:140)
                     Text("\(max(0,model.currentIndex+1)) / \(model.runningStepCount)").monospacedDigit()
                 }
@@ -172,9 +195,14 @@ struct MainView: View {
                 StudioThemePicker(selection:$accent).fixedSize()
             }.font(StudioTypography.caption).padding(.leading,18).padding(.trailing,10).frame(minHeight:32).background(accent.canvas)
         }.frame(minWidth:1120,minHeight:700)
-        .background(Style.surface,ignoresSafeAreaEdges:[])
+        .focusedSceneValue(\.onQuickPage,tab == .quick)
+        .background(accent.surface,ignoresSafeAreaEdges:[])
         .background(Color(nsColor:accent.titleBarColor),ignoresSafeAreaEdges:.top)
-        .preferredColorScheme(.light)
+        .preferredColorScheme(accent.scheme)
+        .onChange(of:accent.isDark,initial:true) { _,_ in
+            // Also cover native menus, file panels and sheets outside the SwiftUI tree.
+            if NSApp.appearance?.name != accent.appearance?.name { NSApp.appearance=accent.appearance }
+        }
         .background(StudioWindowStyle(accent:accent).allowsHitTesting(false))
         .modifier(ResetCompletionOverlay(model:model))
         .sheet(isPresented:$model.showDevice) { DeviceSheet(model:model,bluetooth:bluetooth) }

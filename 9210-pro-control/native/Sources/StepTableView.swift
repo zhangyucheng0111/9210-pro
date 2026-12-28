@@ -10,16 +10,12 @@ struct StepTableView:NSViewRepresentable {
     func makeNSView(context:Context)->NSScrollView {
         let table=StepDragTableView()
         table.style = .inset
-        table.accent=accent
         table.rowHeight=42
         table.intercellSpacing=NSSize(width:8,height:0)
-        table.backgroundColor = .white
         let corner=NSView()
         corner.wantsLayer=true
-        corner.layer?.backgroundColor=NSColor.white.cgColor
         table.cornerView=corner
         table.gridStyleMask = .solidHorizontalGridLineMask
-        table.gridColor = .black.withAlphaComponent(0.065)
         table.allowsMultipleSelection=true
         table.allowsEmptySelection=true
         table.allowsColumnSelection=false
@@ -54,13 +50,20 @@ struct StepTableView:NSViewRepresentable {
         let scroll=NSScrollView()
         scroll.documentView=table;scroll.hasVerticalScroller=true;scroll.hasHorizontalScroller=true
         scroll.autohidesScrollers=true;scroll.borderType = .noBorder;scroll.drawsBackground=false
+        applyTheme(to:table,in:scroll)
         context.coordinator.refresh(table,model:model,selection:selection)
         return scroll
     }
     func updateNSView(_ scroll:NSScrollView,context:Context) {
         guard let table=scroll.documentView as? StepDragTableView else { return }
-        table.accent=accent
+        if table.accent != accent { applyTheme(to:table,in:scroll) }
         context.coordinator.refresh(table,model:model,selection:selection)
+    }
+    private func applyTheme(to table:StudioTableView,in scroll:NSScrollView) {
+        table.applyTheme(accent,in:scroll)
+        table.backgroundColor=accent.surfaceColor
+        table.cornerView?.layer?.backgroundColor=accent.surfaceColor.cgColor
+        table.gridColor=accent.inkColor.withAlphaComponent(accent.isDark ? 0.16 : 0.10)
     }
     static func dismantleNSView(_ scroll:NSScrollView,coordinator:Coordinator) {
         if let table=scroll.documentView as? StepDragTableView {
@@ -137,12 +140,15 @@ struct StepTableView:NSViewRepresentable {
         func tableView(_ tableView:NSTableView,viewFor tableColumn:NSTableColumn?,row:Int)->NSView? {
             guard rows.indices.contains(row),let column=tableColumn else { return nil }
             let value=rows[row]
+            let accent=(tableView as? StudioTableView)?.accent ?? .standard
             if column.identifier.rawValue=="action" {
                 let cell=(tableView.makeView(withIdentifier:column.identifier,owner:self) as? StepActionCell) ?? StepActionCell(identifier:column.identifier)
+                cell.accent=accent
                 cell.configure(name:value.name,detail:value.detail,symbol:isActive(value.id,activeID) ? "play.fill" : value.symbol)
                 return cell
             }
             let cell=(tableView.makeView(withIdentifier:column.identifier,owner:self) as? StepTextCell) ?? StepTextCell(identifier:column.identifier)
+            cell.accent=accent
             switch column.identifier.rawValue {
             case "order":cell.configure(value.number,font:.monospacedDigitSystemFont(ofSize:12,weight:.regular),secondary:true,alignment:.center)
             case "position":cell.configure(value.detail,font:.monospacedDigitSystemFont(ofSize:13,weight:.regular),secondary:false,alignment:.left)
@@ -356,12 +362,13 @@ struct StepTableView:NSViewRepresentable {
         guard let boundary=insertionBoundary,numberOfRows>0 else { return }
         let y=insertionY(boundary)
         let line=NSBezierPath();line.move(to:NSPoint(x:visibleRect.minX+6,y:y));line.line(to:NSPoint(x:visibleRect.maxX-6,y:y))
-        accent.color.setStroke();line.lineWidth=2;line.stroke()
+        dropIndicatorColor.setStroke();line.lineWidth=2;line.stroke()
     }
 }
 
-@MainActor private final class StepTextCell:NSTableCellView {
+@MainActor private final class StepTextCell:StudioTableCell {
     private let label=NSTextField(labelWithString:"")
+    private var secondary=false
     init(identifier:NSUserInterfaceItemIdentifier) {
         super.init(frame:.zero);self.identifier=identifier
         label.translatesAutoresizingMaskIntoConstraints=false;label.lineBreakMode = .byTruncatingTail
@@ -369,12 +376,17 @@ struct StepTableView:NSViewRepresentable {
         NSLayoutConstraint.activate([label.leadingAnchor.constraint(equalTo:leadingAnchor),label.trailingAnchor.constraint(equalTo:trailingAnchor),label.centerYAnchor.constraint(equalTo:centerYAnchor)])
     }
     required init?(coder:NSCoder) { fatalError("init(coder:) has not been implemented") }
+    override func updateColors() {
+        label.textColor=secondary ? secondaryColor : .labelColor
+    }
     func configure(_ value:String,font:NSFont,secondary:Bool,alignment:NSTextAlignment) {
-        label.stringValue=value;label.font=font;label.textColor=secondary ? .secondaryLabelColor : .labelColor;label.alignment=alignment;toolTip=value.isEmpty ? nil : value
+        self.secondary=secondary
+        label.stringValue=value;label.font=font;label.alignment=alignment;toolTip=value.isEmpty ? nil : value
+        updateColors()
     }
 }
 
-@MainActor private final class StepActionCell:NSTableCellView {
+@MainActor private final class StepActionCell:StudioTableCell {
     private let symbol=NSImageView()
     private let action=NSTextField(labelWithString:"")
     init(identifier:NSUserInterfaceItemIdentifier) {
@@ -391,12 +403,14 @@ struct StepTableView:NSViewRepresentable {
         ])
     }
     required init?(coder:NSCoder) { fatalError("init(coder:) has not been implemented") }
-    override var backgroundStyle:NSView.BackgroundStyle { didSet { symbol.contentTintColor=backgroundStyle == .emphasized ? .alternateSelectedControlTextColor : .secondaryLabelColor } }
+    override func updateColors() {
+        symbol.contentTintColor=backgroundStyle == .emphasized ? .alternateSelectedControlTextColor : secondaryColor
+    }
     func configure(name:String,detail:String,symbol nameOfSymbol:String) {
         action.stringValue=name
         symbol.image=NSImage(systemSymbolName:nameOfSymbol,accessibilityDescription:nil)
         symbol.symbolConfiguration=NSImage.SymbolConfiguration(pointSize:12,weight:.medium)
-        symbol.contentTintColor=backgroundStyle == .emphasized ? .alternateSelectedControlTextColor : .secondaryLabelColor
+        updateColors()
         toolTip=name+" · "+detail
         setAccessibilityLabel(name+" · "+detail)
     }

@@ -40,12 +40,28 @@ struct PipetterApp: App {
             .commands {
                 CommandGroup(replacing:.newItem) { Button("新建程序…") { model.showNewProgram=true }.keyboardShortcut("n").disabled(model.programLibraryLocked);Button("从 Split / Pool 示例创建…") { model.showTemplate=true }.disabled(model.programLibraryLocked);Button("导入工作区…") { model.importData() }.keyboardShortcut("o").disabled(model.manualControlsLocked);Button("保存到 Mac") { model.save() }.keyboardShortcut("s");Button("导出工作区…") { model.exportData() }.keyboardShortcut("e") }
                 CommandGroup(replacing:.undoRedo) { Button("撤销程序修改") { model.undoEdit() }.keyboardShortcut("z").disabled(!model.canUndo);Button("重做程序修改") { model.redoEdit() }.keyboardShortcut("z",modifiers:[.command,.shift]).disabled(!model.canRedo) }
-                CommandMenu("工作站") { Button("连接设备…") { model.showDevice=true }.disabled(model.manualControlsLocked);Button("模拟／运行方案") { model.start() }.disabled(model.manualControlsLocked);Button("暂停／继续") { model.togglePause() }.disabled(!model.isRunning || model.isRunningSingleStep || model.isStopping);Button("停止") { model.stop() }.disabled(model.isStopping || (!model.isRunning && !model.manualBusy && !model.bluetooth.ready)) }
+                CommandMenu("工作站") {
+                    Button("连接设备…") { model.showDevice=true }.disabled(model.manualControlsLocked)
+                    LibraryRunCommand(model:model)
+                    Button("暂停／继续") { model.togglePause() }.disabled(!model.isRunning || model.isRunningSingleStep || model.isStopping)
+                    Button("停止") { model.stop() }.disabled(model.isStopping || (!model.isRunning && !model.manualBusy && !model.bluetooth.ready))
+                }
             }
         Window("AI 程序助手",id:"ai-assistant") {
             AIAssistantView(model:model)
         }
         .defaultSize(width:520,height:700)
         .keyboardShortcut("i",modifiers:[.command,.shift])
+    }
+}
+
+private struct LibraryRunCommand:View {
+    @ObservedObject var model:AppModel
+    @FocusedValue(\.onQuickPage) private var onQuickPage
+    var body:some View {
+        Button(model.mode=="hardware" ? "实机运行程序库所选程序":"模拟运行程序库所选程序") {
+            guard onQuickPage==false else { return }
+            model.start()
+        }.disabled(onQuickPage != false || model.manualControlsLocked || model.program==nil)
     }
 }

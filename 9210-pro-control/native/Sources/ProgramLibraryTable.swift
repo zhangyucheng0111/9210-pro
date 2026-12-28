@@ -32,7 +32,6 @@ struct ProgramLibraryTable:NSViewRepresentable {
         let table=LibraryTableView()
         table.style = .fullWidth
         table.selectionHighlightStyle = .regular
-        table.accent=accent
         table.rowHeight=38
         table.intercellSpacing=NSSize(width:0,height:0)
         table.headerView=nil
@@ -56,12 +55,13 @@ struct ProgramLibraryTable:NSViewRepresentable {
         let scroll=NSScrollView()
         scroll.documentView=table;scroll.hasVerticalScroller=true;scroll.autohidesScrollers=true
         scroll.borderType = .noBorder;scroll.drawsBackground=false
+        table.applyTheme(accent,in:scroll)
         coordinator.refresh(table,owner:self)
         return scroll
     }
     func updateNSView(_ scroll:NSScrollView,context:Context) {
         if let table=scroll.documentView as? LibraryTableView {
-            table.accent=accent
+            if table.accent != accent { table.applyTheme(accent,in:scroll) }
             context.coordinator.refresh(table,owner:self)
         }
     }
@@ -127,6 +127,7 @@ struct ProgramLibraryTable:NSViewRepresentable {
         func tableView(_ tableView:NSTableView,viewFor column:NSTableColumn?,row:Int)->NSView? {
             guard rows.indices.contains(row),let id=column?.identifier else { return nil }
             let cell=(tableView.makeView(withIdentifier:id,owner:self) as? ProgramLibraryCell) ?? ProgramLibraryCell(identifier:id)
+            cell.accent=(tableView as? StudioTableView)?.accent ?? owner.accent
             let value=rows[row]
             cell.configure(value) { [weak self] in
                 guard let self=self,!self.owner.searching,self.canSelect else { return }
@@ -310,7 +311,7 @@ private struct LibraryDrag {
     var into=false
     override func hitTest(_ point:NSPoint)->NSView? { nil }
     override func draw(_ dirtyRect:NSRect) {
-        let color=(superview as? StudioTableView)?.accent.color ?? .labelColor
+        let color=(superview as? StudioTableView)?.dropIndicatorColor ?? .labelColor
         if into {
             let shape=NSBezierPath(roundedRect:bounds.insetBy(dx:1,dy:1),xRadius:5,yRadius:5)
             color.withAlphaComponent(0.14).setFill();shape.fill();color.setStroke();shape.lineWidth=2;shape.stroke()
@@ -318,7 +319,7 @@ private struct LibraryDrag {
     }
 }
 
-@MainActor private final class ProgramLibraryCell:NSTableCellView {
+@MainActor private final class ProgramLibraryCell:StudioTableCell {
     private let name=NSTextField(labelWithString:"")
     private let range=NSTextField(labelWithString:"")
     private let disclosure=NSButton(image:NSImage(),target:nil,action:nil)
@@ -337,8 +338,7 @@ private struct LibraryDrag {
         range.alignment = .right
         range.setContentCompressionResistancePriority(.required,for:.horizontal)
         disclosure.isBordered=false;disclosure.target=self;disclosure.action=#selector(toggle)
-        disclosure.contentTintColor = .secondaryLabelColor
-        folder.contentTintColor = .secondaryLabelColor;folder.setAccessibilityElement(false)
+        folder.setAccessibilityElement(false)
         separator.boxType = .separator;separator.setAccessibilityElement(false)
         for view in [separator,name,range,disclosure,folder] { view.translatesAutoresizingMaskIntoConstraints=false;addSubview(view) }
         leading=name.leadingAnchor.constraint(equalTo:leadingAnchor,constant:6)
@@ -355,14 +355,11 @@ private struct LibraryDrag {
         textField=name
     }
     required init?(coder:NSCoder) { nil }
-    override var backgroundStyle:NSView.BackgroundStyle {
-        didSet { updateColors() }
-    }
-    private func updateColors() {
+    override func updateColors() {
         let selected=backgroundStyle == .emphasized
-        name.textColor=selected ? .white : folder.isHidden ? .secondaryLabelColor : .labelColor
-        range.textColor=selected ? .white.withAlphaComponent(0.9) : .secondaryLabelColor
-        folder.contentTintColor=selected ? .white : .secondaryLabelColor
+        name.textColor=selected ? .white : folder.isHidden ? secondaryColor : .labelColor
+        range.textColor=selected ? .white.withAlphaComponent(accent.isDark ? 1 : 0.9) : secondaryColor
+        folder.contentTintColor=selected ? .white : secondaryColor
         disclosure.contentTintColor=folder.contentTintColor
     }
     func configure(_ row:ProgramLibraryTable.Row,onToggle:@escaping ()->Void) {

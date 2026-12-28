@@ -114,6 +114,23 @@ struct ConsoleEntry: Identifiable {
     var manualControlTables:[JSONObject] { (workspace.tables["WorkTable"] as? [JSONObject] ?? []).filter { $0.integer("Model")==1 } }
     var manualControlsLocked:Bool { isRunning || manualBusy || isStopping || bluetooth.busy }
     var runningProgramID:String? { isRunning ? run?.object("program").text("id") : nil }
+    var runningProgramName:String? { isRunning ? run?.object("program").text("name") : nil }
+    var isRunningQuick:Bool { isRunning && run?.text("scope")=="quick" }
+    var runningQuickMetadata:JSONObject? { isRunningQuick ? run?.object("quickRun") : nil }
+    var quickRunResult:(complete:Bool,message:String)? {
+        guard !isRunning,let run,run.text("scope")=="quick" else {return nil}
+        let mode=run.text("mode")=="hardware" ? "实机":"模拟"
+        if run.text("state")=="complete" {return (true,mode+"已完成 · 96 孔")}
+        let count=run.integer("completed")
+        let steps=run.object("program").array("steps")
+        let state=run.text("state")=="stopped" ? "已停止":"中断"
+        var message="\(mode)\(state) · 已完成 \(count) / \(steps.count) 步"
+        if steps.indices.contains(count) {
+            let step=Step(id:"",raw:steps[count].object("raw"),sourceIndex:count)
+            message+=" · 请核对第 \(count+1) 步 \(step.name) \(step.detail)"
+        }
+        return (false,message)
+    }
     var viewingRunningProgram:Bool { isRunning && selection==runningProgramID }
     var programLibraryLocked:Bool { isRunning || (manualControlsLocked && !isResetting) }
     var programNavigationLocked:Bool { isStopping || (!isRunning && programLibraryLocked) }
@@ -196,7 +213,7 @@ struct ConsoleEntry: Identifiable {
         selection=id;selectStep(program?.steps.first?.id);undoHistory=[];redoHistory=[];invalidateCompilation();scheduleSave()
     }
     func revealRunningStep() {
-        guard !programNavigationLocked,let id=runningProgramID,let active=activeCompiled?.step.id else { return }
+        guard !isRunningQuick,!programNavigationLocked,let id=runningProgramID,let active=activeCompiled?.step.id else { return }
         if selection != id { select(id) }
         if let row=program?.steps.first(where:{ $0.id==active || active.hasPrefix($0.id+"-") }) { selectStep(row.id) }
     }
@@ -679,21 +696,47 @@ struct ConsoleEntry: Identifiable {
         start(selectedOnly:true)
     }
     func start(selectedOnly:Bool=false) {
-        guard !isRunning,!manualBusy,!isStopping,!bluetooth.busy,var p=program else { return }
+        guard var p=program else { return }
         if selectedOnly { guard let step=step else { return };p.steps=[step];p.name += " · 所选步骤" }
+        startExecution(p,selectedOnly:selectedOnly,quickRun:nil)
+    }
+    /// A quick run owns an independent program snapshot and never selects or saves a library entry.
+    func startQuickRun(_ program:Program,metadata:JSONObject) {
+        startExecution(program,selectedOnly:false,quickRun:metadata)
+    }
+    private func startExecution(_ p:Program,selectedOnly:Bool,quickRun:JSONObject?) {
+        guard !manualControlsLocked else { return }
         let executionCompiler=compiler
-        do { compiled=try executionCompiler.compile(p);compileError=nil } catch { compileError=error.localizedDescription;self.error=error.localizedDescription;return }
-        guard !compiled.isEmpty else { error="方案没有可执行步骤";return }
+        if let quickRun {
+            guard workspaceLoadedSafely else { error="工作区读取失败，无法使用快捷运行";return }
+            guard !p.id.isEmpty,!workspace.programs.contains(where:{ $0.id==p.id }) else {
+                error="快捷运行需要独立的临时程序";return
+            }
+            guard JSONSerialization.isValidJSONObject(quickRun) else { error="无法记录快捷运行参数";return }
+            let issues=executionCompiler.workspace.preflight(p)
+            guard issues.isEmpty else { error=issues.joined(separator:"\n");return }
+        }
+        let snapshot:[CompiledStep]
+        do {
+            snapshot=try executionCompiler.compile(p)
+            if quickRun==nil { compiled=snapshot;compileError=nil }
+        } catch {
+            if quickRun==nil { compileError=error.localizedDescription }
+            self.error=error.localizedDescription;return
+        }
+        guard !snapshot.isEmpty else { error="方案没有可执行步骤";return }
         let live=mode == "hardware"
         if live {
             guard bluetooth.ready else { showDevice=true;return }
             guard manualFault==nil,!bluetooth.uncertain else { error="设备坐标状态未同步，请先复位并读取位置";return }
         }
-        let snapshot=compiled;let id=UUID().uuidString
+        let id=UUID().uuidString
+        let scope=quickRun != nil ? "quick" : (selectedOnly ? "step" : "program")
         do {
             let dir=dataDirectory.appendingPathComponent("runs",isDirectory:true);try FileManager.default.createDirectory(at:dir,withIntermediateDirectories:true)
-            runFile=dir.appendingPathComponent(id+".json")
-            run=["id":id,"mode":mode,"started":ISO8601DateFormatter().string(from:Date()),"state":"running","scope":selectedOnly ? "step" : "program","program":p.saved,"tables":executionCompiler.workspace.tables,"configurationSHA256":try fingerprint(executionCompiler.workspace.tables),"compiled":snapshot.map(\.saved),"completed":0,"responses":[]]
+            runFile=dir.appendingPathComponent((quickRun==nil ? "":"quick-")+id+".json")
+            run=["id":id,"mode":mode,"started":ISO8601DateFormatter().string(from:Date()),"state":"running","scope":scope,"program":p.saved,"tables":executionCompiler.workspace.tables,"configurationSHA256":try fingerprint(executionCompiler.workspace.tables),"compiled":snapshot.map(\.saved),"completed":0,"responses":[]]
+            if let quickRun { run?["quickRun"]=quickRun }
         } catch { self.error="运行快照保存失败，未启动：\(error.localizedDescription)";return }
         runningCompiled=snapshot;isRunningSingleStep=selectedOnly;isRunning=true;paused=false;progress=0;currentIndex=0;phase=live ? "运行中" : "模拟运行";notice="";log("运行",p.name+" · "+(live ? "工作站" : "模拟 / 等待按实际时间"))
         task=Task {
@@ -758,6 +801,8 @@ struct ConsoleEntry: Identifiable {
             catch { self.phase="运行失败";self.run?["state"]=live ? "uncertain" : "failed";self.run?["error"]=error.localizedDescription;self.error=error.localizedDescription;self.log("错误",error.localizedDescription) }
             self.run?["finished"]=ISO8601DateFormatter().string(from:Date())
             do { try await self.persistRun() } catch { self.error="运行记录写入失败：\(error.localizedDescription)" }
+            // A temporary action index must never point at the editor's compiled steps.
+            if quickRun != nil { self.currentIndex = -1 }
             self.isRunning=false;self.isRunningSingleStep=false;self.runningCompiled=[];self.paused=false;self.task=nil
         }
     }
